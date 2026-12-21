@@ -3398,6 +3398,13 @@ class AgentView extends ItemView {
     const search = resolveSearch(this.plugin.searchSettings());
     if (search.tool) ctx.push(lang === "zh" ? `联网搜索：需要最新信息或库外知识时，先调用 web_search 工具，再基于检索结果回答，并给出用到的来源链接。今天是 ${date}。` : `Web search: for current information or anything outside the vault, call the web_search tool first, then answer from the results and cite the source links. Today is ${date}.`);
     else if (search.native) ctx.push(lang === "zh" ? "联网搜索：当前服务商已内置联网，可以直接回答需要实时信息的问题。" : "Web search: native search is enabled for this provider, so you can answer live questions directly.");
+    const latestUser = [...this.messages].reverse().find((m) => m.role === "user");
+    if (latestUser && this.plugin.settings.memoryNotes) {
+      try {
+        const facts = await this.plugin.findMemoryFacts(latestUser.content, 6);
+        if (facts.length) ctx.push((lang === "zh" ? "## 相关长期记忆（供当前回答参考）" : "## Relevant durable memories") + "\n" + facts.map((f) => "- [" + f.category + "] " + f.content).join("\n"));
+      } catch (e) { console.warn("[ku-agent] memory recall skipped:", e); }
+    }
     return base + rulesBlock + "\n\n" + ctx.join("\n");
   }
   async send() {
@@ -3413,7 +3420,13 @@ class AgentView extends ItemView {
     this.addUserBubble(input);
     this.messages.push({ role: "user", content: input });
     this.plugin.history.user(input);
-    const system = await this.buildSystemPrompt();
+    let system = await this.buildSystemPrompt();
+    if (this.plugin.settings.memoryNotes) {
+      try {
+        const facts = await this.plugin.findMemoryFacts(input, 6);
+        if (facts.length) system += "\n\n## 相关长期记忆（供当前回答参考）\n" + facts.map((f) => "- [" + f.category + "] " + f.content).join("\n");
+      } catch (e) { console.warn("[ku-agent] memory recall skipped:", e); }
+    }
     if (this.messages[0] && this.messages[0].role === "system") this.messages[0].content = system;
     else this.messages.unshift({ role: "system", content: system });
     const stream = this.beginStreamingBubble();
