@@ -2,5 +2,9 @@
 	"1.0.1": {
 		"minAppVersion": "1.7.2",
 		"notes": "Initial community release: fused RAG chat + agentic note editing + task orchestration."
+	},
+	"1.1.0": {
+		"minAppVersion": "1.7.2",
+		"notes": "Memory 2.0: durable facts + episodic sessions in schema-v2 storage, remember/search/forget agent tools, fail-closed legacy migration."
 	}
 }
