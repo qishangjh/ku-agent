@@ -2063,23 +2063,55 @@ const dueEntries = (entries, now) => entries.filter((e) => e.nextReview <= now).
 function markReviewed(entry, now) { entry.reviews++; entry.lastReviewed = now; entry.nextReview = now + intervalDays(entry.reviews) * DAY_MS; }
 function markForgotten(entry, now) { entry.reviews = 0; entry.lastReviewed = now; entry.nextReview = now + DAY_MS; }
 const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
-function parseMemoryFile(text) {
+function normalizeMemorySessions(arr) {
+  if (!Array.isArray(arr)) throw new Error("memory sessions must be an array");
+  return arr.filter((e) => e && typeof e.session === "string" && e.session).map((e) => ({
+    id: typeof e.id === "string" ? e.id : e.session, session: e.session,
+    title: typeof e.title === "string" ? e.title : "（无标题对话）",
+    points: Array.isArray(e.points) ? e.points.filter((p) => p && typeof p.q === "string").slice(0, 12).map((p) => ({ q: clip(p.q, 200), a: clip(p.a || "", 400) })) : [],
+    turns: num(e.turns, 0), agent: typeof e.agent === "string" ? e.agent : "", model: typeof e.model === "string" ? e.model : "",
+    created: num(e.created, 0), updated: num(e.updated, 0), reviews: num(e.reviews, 0), lastReviewed: num(e.lastReviewed, 0), nextReview: num(e.nextReview, 0),
+  }));
+}
+function normalizeMemoryFacts(arr) {
+  if (!Array.isArray(arr)) throw new Error("memory facts must be an array");
+  return arr.filter((f) => f && typeof f.id === "string" && typeof f.content === "string" && f.content.trim()).map((f) => ({
+    id: f.id, category: clip(f.category || "general", 32), content: clip(f.content, 500), source: clip(f.source || "", 240),
+    confidence: clamp(num(f.confidence, 0.8), 0, 1), importance: clamp(num(f.importance, 3), 1, 5),
+    created: num(f.created, Date.now()), updated: num(f.updated, Date.now()), lastUsedAt: num(f.lastUsedAt, 0),
+    status: f.status === "archived" ? "archived" : "active", pinned: f.pinned === true,
+    tags: Array.isArray(f.tags) ? f.tags.filter((x) => typeof x === "string").slice(0, 12) : [],
+  }));
+}
+function parseMemoryData(text) {
   const m = /<!--\s*memory:data\s*\n([\s\S]*?)\n\s*-->/.exec(String(text ?? ""));
-  if (!m) return [];
-  let arr; try { arr = JSON.parse(m[1]); } catch (_) { return []; }
-  if (!Array.isArray(arr)) return [];
-  const out = [];
-  for (const e of arr) {
-    if (!e || typeof e.session !== "string" || !e.session) continue;
-    out.push({
-      id: e.id ?? e.session, session: e.session, title: e.title ?? "（无标题对话）",
-      points: Array.isArray(e.points) ? e.points.filter((p) => p && p.q) : [],
-      turns: num(e.turns, 0), agent: e.agent ?? "", model: e.model ?? "",
-      created: num(e.created, 0), updated: num(e.updated, 0), reviews: num(e.reviews, 0),
-      lastReviewed: num(e.lastReviewed, 0), nextReview: num(e.nextReview, 0),
-    });
-  }
-  return out;
+  if (!m) throw new Error("memory data block missing; refusing to overwrite the original note");
+  let raw;
+  try { raw = JSON.parse(m[1]); } catch (_) { throw new Error("memory data JSON is invalid; original note was preserved"); }
+  if (Array.isArray(raw)) return { schemaVersion: 2, sessions: normalizeMemorySessions(raw), facts: [] };
+  if (!raw || typeof raw !== "object" || ![1, 2].includes(raw.schemaVersion)) throw new Error("unsupported memory schema; refusing to overwrite");
+  return { schemaVersion: 2, sessions: normalizeMemorySessions(raw.sessions || []), facts: normalizeMemoryFacts(raw.facts || []) };
+}
+function parseMemoryFile(text) { try { return parseMemoryData(text).sessions; } catch (_) { return []; } }
+function memoryFactId() { return "mf_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8); }
+function upsertMemoryFact(facts, input, now = Date.now()) {
+  const content = clip(input && input.content, 500);
+  if (!content) throw new Error("memory content is required");
+  const category = clip(input.category || "general", 32);
+  const key = (v) => String(v || "").toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  const old = facts.find((f) => f.status === "active" && f.category === category && key(f.content) === key(content));
+  if (old) { old.content = content; old.updated = now; old.source = clip(input.source || old.source, 240); old.confidence = clamp(num(input.confidence, old.confidence), 0, 1); old.importance = clamp(num(input.importance, old.importance), 1, 5); old.pinned = input.pinned === true || old.pinned; return old; }
+  const fact = { id: memoryFactId(), category, content, source: clip(input.source || "", 240), confidence: clamp(num(input.confidence, 0.8), 0, 1), importance: clamp(num(input.importance, 3), 1, 5), created: now, updated: now, lastUsedAt: 0, status: "active", pinned: input.pinned === true, tags: Array.isArray(input.tags) ? input.tags.filter((x) => typeof x === "string").slice(0, 12) : [] };
+  facts.push(fact); return fact;
+}
+function searchMemoryFacts(facts, query, limit = 5) {
+  const terms = String(query || "").toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((x) => x.length > 1).slice(0, 24);
+  if (!terms.length) return [];
+  return facts.filter((f) => f.status === "active").map((f) => {
+    const hay = (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase();
+    const hits = terms.reduce((n, term) => n + (hay.includes(term) ? 1 : 0), 0);
+    return { fact: f, score: hits / terms.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 };
+  }).filter((x) => x.score > 0.08).sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.fact);
 }
 function sessionPoints(events) {
   const points = [];
@@ -2113,33 +2145,19 @@ function mergeSession(entries, events, now, meta) {
 }
 const fmtDate = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const fmtStamp = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0"); return `${fmtDate(ms)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-function renderMemoryFile(entries, now) {
-  const due = dueEntries(entries, now);
-  const lines = [];
-  lines.push("---", "title: 记忆", `updated: ${fmtDate(now)}`, `entries: ${entries.length}`, `due: ${due.length}`, "tags:", "  - ai-memory", "---", "", "# 记忆", "",
-    "> 由 KU Agent 自动维护。每轮对话更新一次，并按遗忘曲线安排复习：",
-    "> 间隔依次为 1 / 2 / 4 / 7 / 15 / 30 / 60 / 120 / 240 天。正文可以随意修改，",
-    "> 末尾 `memory:data` 注释是排期数据，改动会丢失复习进度。", "");
-  lines.push(due.length ? `## 今日待复习（${due.length}）` : "## 今日待复习");
-  if (!due.length) lines.push("今天没有到期的记忆。");
-  else for (const e of due) {
-    const overdue = Math.floor((now - e.nextReview) / DAY_MS);
-    const when = overdue > 0 ? `已过期 ${overdue} 天` : "今天到期";
-    lines.push(`- [[#${e.title}]] · ${when} · 复习 ${e.reviews} 次`);
-  }
-  lines.push("", "## 全部记忆");
-  if (!entries.length) lines.push("还没有记忆。发起一次对话后，这里会自动出现第一条。");
-  const sorted = entries.slice().sort((a, b) => a.nextReview - b.nextReview);
-  for (const e of sorted) {
-    const heading = e.title.replace(/\n/g, " ").replace(/^#+\s*/, "");
-    const days = Math.round((e.nextReview - now) / DAY_MS);
-    const when = days > 0 ? `${days} 天后` : days === 0 ? "今天" : `已过期 ${-days} 天`;
-    lines.push(`### ${heading}`, `- 会话 \`${e.session}\` · ${e.turns} 轮 · ${e.agent} · ${e.model}`,
-      `- 创建 ${fmtStamp(e.created)} · 下次复习 ${when}（${fmtDate(e.nextReview)}）· 复习 ${e.reviews} 次 · 记忆强度 ${Math.round(retention(e, now) * 100)}%`, "- 要点：");
-    for (const p of e.points) { lines.push(`    - **问**：${p.q}`); if (p.a) lines.push(`      **答**：${p.a}`); }
+function renderMemoryFile(entries, now, facts = []) {
+  const lines = ["---", "title: 记忆", "schemaVersion: 2", `updated: ${fmtDate(now)}`, `sessions: ${entries.length}`, `facts: ${facts.length}`, "tags:", "  - ai-memory", "---", "", "# KU Agent Memory", "", "> Memory 2.0：事实记忆与会话经历分层保存。数据块损坏时插件会停止写入以保护原始内容。", "", "## 长期事实"];
+  const active = facts.filter((f) => f.status === "active").slice().sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.importance - x.importance || y.updated - x.updated);
+  if (!active.length) lines.push("尚无长期事实。");
+  for (const f of active) lines.push(`### ${f.pinned ? "📌 " : ""}${f.content}`, `- ID: \`${f.id}\` · 分类：${f.category} · 重要性：${f.importance}/5 · 置信度：${Math.round(f.confidence * 100)}%`, f.source ? `- 来源：${f.source}` : "- 来源：未注明", "");
+  lines.push("## 会话经历");
+  if (!entries.length) lines.push("尚无会话记录。");
+  for (const e of entries.slice().sort((x, y) => (y.updated || y.created) - (x.updated || x.created))) {
+    lines.push(`### ${String(e.title || "（无标题对话）").replace(/\n/g, " ").replace(/^#+\s*/, "")}`, `- 会话 \`${e.session}\` · ${e.turns} 轮 · ${e.agent} · ${e.model}`, `- 创建 ${fmtStamp(e.created)} · 复习 ${e.reviews} 次 · 记忆强度 ${Math.round(retention(e, now) * 100)}%`);
+    for (const p of e.points) { lines.push(`- **问**：${p.q}`); if (p.a) lines.push(`  **答**：${p.a}`); }
     lines.push("");
   }
-  lines.push("<!-- memory:data", JSON.stringify(entries), "-->");
+  lines.push("<!-- memory:data", JSON.stringify({ schemaVersion: 2, sessions: entries, facts }), "-->");
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
