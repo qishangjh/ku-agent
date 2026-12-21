@@ -2085,7 +2085,7 @@ function normalizeMemoryFacts(arr) {
     id: f.id, category: clip(f.category || "general", 32), content: clip(f.content, 500), source: clip(f.source || "", 240),
     confidence: clamp(num(f.confidence, 0.8), 0, 1), importance: clamp(num(f.importance, 3), 1, 5),
     created: num(f.created, Date.now()), updated: num(f.updated, Date.now()), lastUsedAt: num(f.lastUsedAt, 0),
-    status: f.status === "archived" ? "archived" : "active", pinned: f.pinned === true,
+    status: ["archived", "deleted"].includes(f.status) ? f.status : "active", pinned: f.pinned === true,
     tags: Array.isArray(f.tags) ? f.tags.filter((x) => typeof x === "string").slice(0, 12) : [],
   }));
 }
@@ -2099,6 +2099,21 @@ function parseMemoryData(text) {
   return { schemaVersion: 2, sessions: normalizeMemorySessions(raw.sessions || []), facts: normalizeMemoryFacts(raw.facts || []) };
 }
 function parseMemoryFile(text) { try { return parseMemoryData(text).sessions; } catch (_) { return []; } }
+function mergeMemoryRecords(current, incoming, key, timestamp) {
+  const map = new Map();
+  for (const item of [...current, ...incoming]) {
+    const id = key(item);
+    const old = map.get(id);
+    if (!old || num(timestamp(item), 0) >= num(timestamp(old), 0)) map.set(id, item);
+  }
+  return [...map.values()];
+}
+function mergeMemoryFacts(current, incoming) {
+  return mergeMemoryRecords(current, incoming, (f) => f.id, (f) => f.updated);
+}
+function mergeMemorySessions(current, incoming) {
+  return mergeMemoryRecords(current, incoming, (e) => e.session, (e) => e.updated || e.created);
+}
 function memoryFactId() { return "mf_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8); }
 function upsertMemoryFact(facts, input, now = Date.now()) {
   const content = clip(input && input.content, 500);
@@ -4379,9 +4394,11 @@ class KuAgentPlugin extends Plugin {
     try {
       const folder = this.memoryFolder, file = this.memoryFilePath;
       const current = await this.readMemoryData();
-      const nextFacts = facts === undefined ? current.facts : normalizeMemoryFacts(facts);
+      const nextSessions = mergeMemorySessions(current.sessions, normalizeMemorySessions(entries));
+      const incomingFacts = facts === undefined ? current.facts : normalizeMemoryFacts(facts);
+      const nextFacts = mergeMemoryFacts(current.facts, incomingFacts);
       if (!this.app.vault.getAbstractFileByPath(folder)) { try { await this.app.vault.createFolder(folder); } catch (_) { /* exists */ } }
-      const content = renderMemoryFile(normalizeMemorySessions(entries), now, nextFacts);
+      const content = renderMemoryFile(nextSessions, now, nextFacts);
       const f = this.app.vault.getAbstractFileByPath(file);
       if (f instanceof TFile) {
         const cur = await this.app.vault.cachedRead(f);
@@ -4406,10 +4423,11 @@ class KuAgentPlugin extends Plugin {
   }
   async forgetMemoryFact(id) {
     const data = await this.readMemoryData();
-    const before = data.facts.length;
-    data.facts = data.facts.filter((f) => f.id !== id);
-    if (data.facts.length === before) return false;
-    await this.writeMemoryFile(data.sessions, Date.now(), data.facts);
+    const fact = data.facts.find((f) => f.id === id && f.status !== "deleted");
+    if (!fact) return false;
+    fact.status = "deleted";
+    fact.updated = Date.now();
+    await this.writeMemoryFile(data.sessions, fact.updated, data.facts);
     return true;
   }
   async saveMemoryNote() {
