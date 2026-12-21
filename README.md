@@ -39,7 +39,12 @@ Enable semantic search by configuring an OpenAI-compatible embeddings endpoint o
 
 ## 📸 Screenshots
 
-> *Coming soon — the Chat tab, Agent workspace diff review, and the orchestrator confirmation card.*
+**Chat** — answers carry inline citation chips; click one to jump to the source
+note.
+**Agent** — every vault write shows a unified diff preview card before it is
+applied, with per-file approve / deny and one-click undo.
+**Orchestrator** — a multi-step plan runs as a live checklist, with a script
+preview before execution and a final report card.
 
 ## 🔌 Provider recipes
 
