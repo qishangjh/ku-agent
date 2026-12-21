@@ -12,7 +12,7 @@
 
 </div>
 
-> KU Agent turns your vault into an AI workspace: **citation-backed RAG chat**, a **22-tool agent** that edits notes *with an undo stack*, a **decompose → confirm → execute** task orchestrator, and a **local-first** hybrid index — on top of any OpenAI-/Anthropic-compatible provider you already use.
+> KU Agent turns your vault into an AI workspace: **citation-backed RAG chat**, a **tool-using agent** that edits notes *with an undo stack*, a **decompose → confirm → execute** task orchestrator, and a **local-first** hybrid index — on top of any OpenAI-/Anthropic-compatible provider you already use.
 
 ---
 
@@ -67,7 +67,7 @@ Any endpoint speaking the OpenAI or Anthropic wire protocol works. Common starti
 | Ollama (local) | `http://localhost:11434/v1` | model list auto-discovered |
 | LM Studio (local) | `http://localhost:1234/v1` | |
 
-Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto` / `fast` / `balanced` / `deep`), optional auto-approve for writes.
+Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto` / `fast` / `balanced` / `deep`), write auto-approval is off by default.
 
 ## 🔒 Privacy
 
