@@ -2274,6 +2274,72 @@ class ConfirmModal extends Modal {
   }
   onClose() { this.contentEl.empty(); if (this.confirmed && this.onConfirm) this.onConfirm(); else if (!this.confirmed && this.onCancel) this.onCancel(); }
 }
+class MemoryFactEditorModal extends Modal {
+  constructor(app, plugin, fact = null, onSaved = null) { super(app); this.plugin = plugin; this.fact = fact; this.onSaved = onSaved; }
+  onOpen() {
+    const el = this.contentEl; el.addClass("vp-modal"); el.createEl("h3", { text: this.fact ? "编辑长期记忆" : "新增长期记忆" });
+    const field = (label, value, multiline = false) => {
+      el.createEl("label", { text: label });
+      const input = el.createEl(multiline ? "textarea" : "input");
+      input.value = value || ""; input.style.width = "100%"; input.style.marginBottom = "10px";
+      if (multiline) { input.rows = 4; input.style.resize = "vertical"; }
+      return input;
+    };
+    const category = field("分类", this.fact?.category || "general");
+    const content = field("记忆内容", this.fact?.content || "", true);
+    const source = field("来源（可选）", this.fact?.source || "");
+    const importance = field("重要性（1–5）", String(this.fact?.importance || 3));
+    importance.type = "number"; importance.min = "1"; importance.max = "5";
+    const pinRow = el.createDiv(); const pin = pinRow.createEl("input", { type: "checkbox" }); pin.checked = !!this.fact?.pinned;
+    pinRow.createEl("label", { text: "固定在召回排序前面" });
+    const row = el.createDiv({ cls: "vp-modal-buttons" });
+    const cancel = row.createEl("button", { text: "取消" }); cancel.addEventListener("click", () => this.close());
+    const save = row.createEl("button", { text: "保存", cls: "mod-cta" });
+    save.addEventListener("click", async () => {
+      const value = content.value.trim();
+      if (!value) { new Notice("记忆内容不能为空"); content.focus(); return; }
+      save.disabled = true;
+      try {
+        const patch = { category: category.value, content: value, source: source.value, importance: clamp(Number(importance.value) || 3, 1, 5), pinned: pin.checked };
+        if (this.fact) await this.plugin.updateMemoryFact(this.fact.id, patch);
+        else await this.plugin.saveMemoryFact(patch);
+        new Notice("长期记忆已保存"); this.close(); if (this.onSaved) await this.onSaved();
+      } catch (e) { new Notice("保存失败，原记忆未被覆盖"); console.error("[ku-agent] memory editor save failed", e); save.disabled = false; }
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+class MemoryManagerModal extends Modal {
+  constructor(app, plugin) { super(app); this.plugin = plugin; this.filter = ""; }
+  async onOpen() { await this.render(); }
+  async render() {
+    const el = this.contentEl; el.empty(); el.addClass("vp-modal"); el.createEl("h3", { text: "长期记忆管理" });
+    const search = el.createEl("input", { type: "search", placeholder: "搜索记忆内容或分类…" }); search.value = this.filter; search.style.width = "100%";
+    const list = el.createDiv(); const footer = el.createDiv({ cls: "vp-modal-buttons" });
+    const add = footer.createEl("button", { text: "新增记忆", cls: "mod-cta" }); add.addEventListener("click", () => new MemoryFactEditorModal(this.app, this.plugin, null, () => this.render()).open());
+    const refresh = async () => {
+      this.filter = search.value;
+      list.empty();
+      try {
+        const data = await this.plugin.readMemoryData();
+        const q = this.filter.toLowerCase();
+        const facts = data.facts.filter((f) => f.status === "active" && (!q || (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase().includes(q))).sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.importance-a.importance || b.updated-a.updated);
+        if (!facts.length) { list.createEl("p", { text: "没有匹配的长期记忆。" }); return; }
+        for (const fact of facts) {
+          const card = list.createDiv({ cls: "vp-memory-item" }); card.style.borderBottom = "1px solid var(--background-modifier-border)"; card.style.padding = "10px 0";
+          card.createEl("div", { text: (fact.pinned ? "📌 " : "") + fact.content, cls: "vp-memory-content" });
+          card.createEl("small", { text: fact.category + " · 重要性 " + fact.importance + "/5 · " + fact.id });
+          const actions = card.createDiv({ cls: "vp-modal-buttons" });
+          const edit = actions.createEl("button", { text: "编辑" }); edit.addEventListener("click", () => new MemoryFactEditorModal(this.app, this.plugin, fact, () => this.render()).open());
+          const del = actions.createEl("button", { text: "删除", cls: "mod-warning" }); del.addEventListener("click", () => new ConfirmModal(this.app, "删除这条长期记忆？", [fact.content, "删除采用同步墓碑方式，避免旧设备副本将其重新带回。"], "确认删除", "取消", async () => { await this.plugin.forgetMemoryFact(fact.id); await this.render(); }, true).open());
+        }
+      } catch (e) { list.createEl("p", { text: "读取记忆失败，文件保持不变。" }); console.error("[ku-agent] memory manager read failed", e); }
+    };
+    search.addEventListener("input", () => refresh());
+    await refresh();
+  }
+  onClose() { this.contentEl.empty(); }
+}
 class RenameModal extends Modal {
   constructor(app, t, initial, onDone) { super(app); this.t = t; this.initial = initial; this.onDone = onDone; this.value = null; }
   onOpen() {
@@ -4108,6 +4174,7 @@ class KuAgentPlugin extends Plugin {
     this.addCommand({ id: "open-agent", name: this.t("va.openAgentCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "switch-agent", name: this.t("va.switchAgentCmd"), callback: () => this.openAgentSwitcher() });
     this.addCommand({ id: "open-memory", name: this.t("va.openMemoryCmd"), callback: () => this.openMemoryNote() });
+    this.addCommand({ id: "manage-memory", name: "管理长期记忆", callback: () => new MemoryManagerModal(this.app, this).open() });
     this.addCommand({ id: "review-memory", name: this.t("va.reviewMemoryCmd"), callback: () => this.openMemoryReview() });
     this.addCommand({ id: "open-pilot", name: this.t("pilot.openCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "undo-agent-write", name: this.t("chat.undoLast"), callback: async () => { const r = await this.undoLastAgentWrite(); new Notice(r ? this.t("chat.undone", { path: r.path }) : this.t("chat.nothingToUndo")); } });
@@ -4420,6 +4487,19 @@ class KuAgentPlugin extends Plugin {
     const data = await this.readMemoryData();
     // Retrieval is read-only: avoid rewriting the shared OneDrive note on every prompt.
     return searchMemoryFacts(data.facts, query, limit);
+  }
+  async updateMemoryFact(id, patch) {
+    const data = await this.readMemoryData();
+    const fact = data.facts.find((f) => f.id === id && f.status === "active");
+    if (!fact) return false;
+    if (typeof patch.content === "string") fact.content = clip(patch.content.trim(), 500);
+    if (typeof patch.category === "string") fact.category = clip(patch.category.trim() || "general", 32);
+    if (typeof patch.source === "string") fact.source = clip(patch.source.trim(), 240);
+    if (typeof patch.importance === "number") fact.importance = clamp(patch.importance, 1, 5);
+    if (typeof patch.pinned === "boolean") fact.pinned = patch.pinned;
+    fact.updated = Date.now();
+    await this.writeMemoryFile(data.sessions, fact.updated, data.facts);
+    return fact;
   }
   async forgetMemoryFact(id) {
     const data = await this.readMemoryData();
