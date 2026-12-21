@@ -1,5 +1,5 @@
 {
-	"1.0.0": {
+	"1.0.1": {
 		"minAppVersion": "1.7.2",
 		"notes": "Initial community release: fused RAG chat + agentic note editing + task orchestration."
 	}
