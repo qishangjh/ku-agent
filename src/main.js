@@ -4327,31 +4327,59 @@ class KuAgentPlugin extends Plugin {
   }
 
   // ---- memory ----
-  async readMemoryEntries() { try { const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath); if (f instanceof TFile) return parseMemoryFile(await this.app.vault.cachedRead(f)); } catch (_) { /* ignore */ } return []; }
-  async writeMemoryFile(entries, now) {
+  async readMemoryData() {
+    const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath);
+    if (!(f instanceof TFile)) return { schemaVersion: 2, sessions: [], facts: [], exists: false };
+    return { ...parseMemoryData(await this.app.vault.cachedRead(f)), exists: true };
+  }
+  async readMemoryEntries() { return (await this.readMemoryData()).sessions; }
+  async writeMemoryFile(entries, now, facts) {
     try {
       const folder = this.memoryFolder, file = this.memoryFilePath;
+      const current = await this.readMemoryData();
+      const nextFacts = facts === undefined ? current.facts : normalizeMemoryFacts(facts);
       if (!this.app.vault.getAbstractFileByPath(folder)) { try { await this.app.vault.createFolder(folder); } catch (_) { /* exists */ } }
-      const content = renderMemoryFile(entries, now);
+      const content = renderMemoryFile(normalizeMemorySessions(entries), now, nextFacts);
       const f = this.app.vault.getAbstractFileByPath(file);
       if (f instanceof TFile) {
-        let cur = ""; try { cur = await this.app.vault.cachedRead(f); } catch (_) { /* ignore */ }
+        const cur = await this.app.vault.cachedRead(f);
         if (cur === content) return;
         await this.app.vault.modify(f, content);
       } else await this.app.vault.create(file, content);
     } catch (e) {
-      if (!this.memoryWarned) { this.memoryWarned = true; new Notice(this.t("va.memoryFailed", { file: this.memoryFilePath })); console.error("[ku-agent] could not write the memory note", e); }
+      if (!this.memoryWarned) { this.memoryWarned = true; new Notice(this.t("va.memoryFailed", { file: this.memoryFilePath })); console.error("[ku-agent] memory write blocked; original data preserved", e); }
+      throw e;
     }
+  }
+  async saveMemoryFact(input) {
+    const data = await this.readMemoryData();
+    const fact = upsertMemoryFact(data.facts, input);
+    await this.writeMemoryFile(data.sessions, Date.now(), data.facts);
+    return fact;
+  }
+  async findMemoryFacts(query, limit = 5) {
+    const data = await this.readMemoryData();
+    const facts = searchMemoryFacts(data.facts, query, limit);
+    const now = Date.now();
+    for (const f of facts) f.lastUsedAt = now;
+    if (facts.length) await this.writeMemoryFile(data.sessions, now, data.facts);
+    return facts;
+  }
+  async forgetMemoryFact(id) {
+    const data = await this.readMemoryData();
+    const before = data.facts.length;
+    data.facts = data.facts.filter((f) => f.id !== id);
+    if (data.facts.length === before) return false;
+    await this.writeMemoryFile(data.sessions, Date.now(), data.facts);
+    return true;
   }
   async saveMemoryNote() {
     if (!this.settings.memoryNotes || !this.settings.sessionId) return;
     const events = (await this.readHistoryEvents()).filter((e) => e.session === this.settings.sessionId);
     if (!events.some((e) => e.type === "user") || !events.some((e) => e.type === "assistant")) return;
-    const now = Date.now();
-    const entries = await this.readMemoryEntries();
+    const now = Date.now(), data = await this.readMemoryData();
     const meta = { agent: this.profile.name, model: this.profile.model };
-    const merged = mergeSession(entries, events, now, meta);
-    await this.writeMemoryFile(merged, now);
+    await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts);
   }
   async openMemoryNote() {
     const file = this.memoryFilePath;
