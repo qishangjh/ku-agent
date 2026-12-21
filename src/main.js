@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((res) => window.setTimeout(res, ms));
 
 function normalizeBaseUrl(r) {
   let t = String(r ?? "").trim().replace(/\/+$/, "");
-  if (t === "") return "https://token.nau.edu.cn/v1";
+  if (t === "") return "https://api.deepseek.com";
   return /^https?:\/\//i.test(t) ? t : "https://" + t;
 }
 function normalizeFolder(r) {
@@ -1876,7 +1876,7 @@ async function runAnthropicLoop(opts) {
 // ============================ profiles / providers / limits ============================
 const PROVIDERS = [
   { id: "gateway", label: "本地网关 / Local gateway", baseUrl: "", models: [], protocol: "openai", catalog: true, hint: "任何 OpenAI 兼容的本机/局域网服务（ollama、lmstudio、自建网关等）：填 Base URL，模型列表从其 /v1/models 读取，点「重新读取」刷新。" },
-  { id: "deepseek", label: "DeepSeek 深度求索", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-v4.1-flash", "deepseek-v4-pro"], protocol: "openai", hint: "V4.1 Flash 的官方调用名为 deepseek-flash（同一模型）；以 api.deepseek.com 实际返回为准" },
+  { id: "deepseek", label: "DeepSeek 深度求索", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-flash", "deepseek-v4-pro"], protocol: "openai", hint: "使用 deepseek-flash 调用最新的 DeepSeek V4.1 Flash；模型列表以官方 API 为准" },
   { id: "glm", label: "智谱 GLM (bigmodel.cn)", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai", hint: "模型 ID 以 bigmodel.cn 控制台为准" },
   { id: "zai", label: "Z.ai (GLM 海外版)", baseUrl: "https://api.z.ai/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai" },
   { id: "kimi", label: "Kimi (Moonshot 月之暗面)", baseUrl: "https://api.moonshot.cn/v1", models: ["kimi-k2-turbo-preview", "kimi-k2-preview", "moonshot-v1-32k"], protocol: "openai", hint: "K 系列模型 ID 以 platform.moonshot.cn 为准" },
@@ -1892,8 +1892,8 @@ const PROVIDERS = [
 ];
 const PROFILE_DEFAULTS = {
   protocol: "openai", providerId: "deepseek", baseUrl: "https://api.deepseek.com/v1", apiKey: "", proxyUrl: "",
-  model: "deepseek-v4.1-flash", temperature: 0.7, maxTokens: 8192, autoMaxTokens: true, maxIterations: 12,
-  autoContext: true, autoApprove: true, systemPrompt: "", searchMode: "off", searchApiKey: "", searchMaxResults: 5, searchDepth: "basic",
+  model: "deepseek-flash", temperature: 0.7, maxTokens: 8192, autoMaxTokens: true, maxIterations: 12,
+  autoContext: true, autoApprove: false, systemPrompt: "", searchMode: "off", searchApiKey: "", searchMaxResults: 5, searchDepth: "basic",
 };
 const newProfileId = () => "agent-" + newSessionId();
 function makeProfile(name, presetId) {
@@ -2136,8 +2136,8 @@ function searchMemoryFacts(facts, query, limit = 5) {
   return facts.filter((f) => f.status === "active").map((f) => {
     const hay = (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase();
     const hits = unique.reduce((n, term) => n + (hay.includes(term) ? 1 : 0), 0);
-    return { fact: f, score: hits / unique.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 };
-  }).filter((x) => x.score > 0.08).sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.fact);
+    return { fact: f, hits, score: hits > 0 ? hits / unique.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 : 0 };
+  }).filter((x) => x.hits > 0 && x.score > 0.08).sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.fact);
 }
 function sessionPoints(events) {
   const points = [];
@@ -3988,7 +3988,7 @@ class KuAgentSettingTab extends PluginSettingTab {
 
 // ============================ 主插件 ============================
 const XI_DEFAULTS = {
-  language: "auto", baseUrl: "https://token.nau.edu.cn/v1", apiKey: "", chatModel: "qwen3.8-27b", embeddingModel: "qwen3-embedding-8b", embeddingBaseUrl: "", embeddingApiKey: "",
+  language: "auto", baseUrl: "https://api.deepseek.com", apiKey: "", chatModel: "deepseek-flash", embeddingModel: "qwen3-embedding-8b", embeddingBaseUrl: "", embeddingApiKey: "",
   maxInputTokens: 32000, maxOutputTokens: 8192, topK: 8, temperature: 0.3, thinkingBudget: 2048,
   excludeFolders: [".trash", ".smart-env", ".git"], autoOrganizeFolders: [], similarityThreshold: 0.55, contextBudgetTokens: 3500, autoOpenSidebar: false,
   embedBatchSize: 16, embedQueryPrefix: "",
@@ -4042,7 +4042,9 @@ function sanitizeSettings(raw) {
   s.history = Array.isArray(raw.history) ? raw.history.slice(-40) : [];
   s.sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
   if (Array.isArray(raw.profiles) && raw.profiles.length) {
-    s.profiles = raw.profiles.map((p) => ({ ...PROFILE_DEFAULTS, ...p, autoApprove: bool(p.autoApprove, true) }));
+    const validProfiles = raw.profiles.filter((p) => p && typeof p === "object" && !Array.isArray(p));
+    if (!validProfiles.length) return s;
+    s.profiles = validProfiles.map((p) => ({ ...PROFILE_DEFAULTS, ...p, autoApprove: bool(p.autoApprove, false) }));
     reconcileProviderIds(s.profiles); migrateStarterAgent(s.profiles);
     s.activeProfileId = s.profiles.some((p) => p.id === raw.activeProfileId) ? raw.activeProfileId : s.profiles[0].id;
     s.defaultProfileId = s.profiles.some((p) => p.id === raw.defaultProfileId) ? raw.defaultProfileId : s.activeProfileId;
