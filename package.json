@@ -4,7 +4,8 @@
   "description": "KU Agent — vault chat, retrieval and agent workspace for Obsidian",
   "main": "main.js",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
