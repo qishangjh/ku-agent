@@ -1560,6 +1560,9 @@ function buildToolDefs() {
     { name: "move_note", x_write: true, description: "Move or rename a note to a new vault-relative Markdown path. Creates parent folders; refuses to overwrite an existing destination.", parameters: { type: "object", properties: { path: { type: "string", description: "Current vault-relative path" }, destination: { type: "string", description: "New vault-relative path ending in .md" } }, required: ["path", "destination"] } },
     { name: "append_note", x_write: true, description: "Append text to the end of an existing note (creates a leading blank line when needed).", parameters: { type: "object", properties: { path: { type: "string", description: "Vault-relative path" }, content: { type: "string", description: "Text to append" } }, required: ["path", "content"] } },
     { name: "read_properties", description: "Read frontmatter/properties and basic stats of a note.", parameters: { type: "object", properties: { path: { type: "string", description: "Vault-relative path" } }, required: ["path"] } },
+    { name: "remember_fact", description: "Save a durable user fact, preference, project decision or long-term goal to cross-session memory. Only save information explicitly stated or clearly confirmed by the user; avoid transient details and sensitive personal data.", parameters: { type: "object", properties: { category: { type: "string" }, content: { type: "string" }, source: { type: "string" }, confidence: { type: "number" }, importance: { type: "integer", minimum: 1, maximum: 5 }, tags: { type: "array", items: { type: "string" } }, pinned: { type: "boolean" } }, required: ["content"] } },
+    { name: "search_memory", description: "Search durable cross-session facts and preferences when prior preferences, decisions, projects or background are relevant.", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"] } },
+    { name: "forget_memory", description: "Permanently delete one memory fact by exact ID. Search memory first and confirm the target with the user before deletion.", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
 }
 function buildSemanticSearchToolDef(lang) {
@@ -2606,6 +2609,18 @@ class ChatView extends ItemView {
       }
       if (discussionMode && (WRITE_TOOL_NAMES.has(name) || ((tools.find((t) => t.name === name) || {}).x_write))) return { ok: false, content: "BLOCKED: discussion mode is read-only; no vault changes are permitted." };
       if (name === WEB_SEARCH_TOOL_NAME) return searchExecutor(name, args);
+      if (name === "remember_fact") {
+        try { const a = JSON.parse(args || "{}"); const f = await this.plugin.saveMemoryFact(a); return { ok: true, content: "Saved memory " + f.id + ": " + f.content }; }
+        catch (e) { return { ok: false, content: "Memory save failed: " + (e.message || e) }; }
+      }
+      if (name === "search_memory") {
+        try { const a = JSON.parse(args || "{}"); const facts = await this.plugin.findMemoryFacts(String(a.query || ""), Math.min(10, Math.max(1, Number(a.limit) || 5))); return { ok: true, content: facts.length ? facts.map((f) => "[" + f.id + "] (" + f.category + ") " + f.content).join("\n") : "No matching durable memories found." }; }
+        catch (e) { return { ok: false, content: "Memory search failed: " + (e.message || e) }; }
+      }
+      if (name === "forget_memory") {
+        try { const a = JSON.parse(args || "{}"); const ok = await this.plugin.forgetMemoryFact(String(a.id || "")); return { ok, content: ok ? "Memory deleted." : "Memory ID not found." }; }
+        catch (e) { return { ok: false, content: "Memory deletion failed: " + (e.message || e) }; }
+      }
       if (name === "semantic_search") {
         try {
           const a = JSON.parse(args || "{}");
