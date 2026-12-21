@@ -367,10 +367,10 @@ const STRINGS = {
     "va.welcome": "我是你的 vault 智能体。可以直接问我问题，也可以让我**搜索、创建、修改**笔记。\n\n开始前请在设置中填入模型服务商的 API Key。支持配置**多个 Agent**，点标题栏即可快速切换；所有 Agent 共享当前对话。",
     "va.agentsHeading": "智能体 (Agents)", "va.agentsHeadingDesc": "每个 Agent 保存各自的服务商、Key 与提示词；对话全局共享，切换 Agent 不换上下文。",
     "va.newAgent": "新建空白 Agent",
-    "va.magpieAgentName": "本地网关", "va.magpieModels": "网关模型（实时读取）", "va.magpieModelsRefresh": "重新读取",
-    "va.magpieModelsLoading": "正在读取网关模型列表…", "va.magpieModelsEmpty": "网关没有返回任何模型，请确认服务已启动并启用了至少一个上游。",
-    "va.magpieModelsLoaded": "已读取 {n} 个模型", "va.magpieUnreachable": "连不上网关（{url}）。请确认服务已启动，或把 Base URL 改成实际端口。",
-    "va.magpieModelPicked": "本地网关智能体已创建，模型：{model}",
+    "va.gatewayAgentName": "本地网关", "va.gatewayModels": "网关模型（实时读取）", "va.gatewayModelsRefresh": "重新读取",
+    "va.gatewayModelsLoading": "正在读取网关模型列表…", "va.gatewayModelsEmpty": "网关没有返回任何模型，请确认服务已启动并启用了至少一个上游。",
+    "va.gatewayModelsLoaded": "已读取 {n} 个模型", "va.gatewayUnreachable": "连不上网关（{url}）。请确认服务已启动，或把 Base URL 改成实际端口。",
+    "va.gatewayModelPicked": "本地网关智能体已创建，模型：{model}",
     "va.memoryNotes": "把对话保存为库内记忆", "va.memoryNotesDesc": "每轮对话结束后更新记忆文件，并按遗忘曲线（1/2/4/7/15/30/60/120/240 天）安排复习。储存文件夹可在下方修改。",
     "va.memoryFailed": "无法写入记忆文件 {file}，请检查库的写入权限。",
     "va.memoryReviewTitle": "今天有 {n} 条记忆到期，还记得它们吗？", "va.memoryRecalled": "记得", "va.memoryForgotten": "忘了",
@@ -397,7 +397,7 @@ const STRINGS = {
     "va.temperature": "Temperature", "va.maxTokens": "单次回复最大 Tokens", "va.maxTokensDesc": "单次回复允许生成的最大 token 数。",
     "va.autoMaxTokens": "按模型自动设置上限", "va.autoMaxTokensDesc": "开启后每轮按当前模型的输出上限发送；关闭后使用下面手填的固定值。",
     "va.maxTokensAuto": "自动：当前模型 {model} 的单次上限为 {n} tokens（未识别的模型按 8192）",
-    "va.maxTokensAutoMagpie": "自动：按网关报告的模型上限发送（路由组取组内最低上限）",
+    "va.maxTokensAutoGateway": "自动：按网关报告的模型上限发送（路由组取组内最低上限）",
     "va.maxIterations": "单轮最大工具调用次数", "va.autoContext": "自动附带当前笔记路径",
     "va.autoContextDesc": "在系统提示中告知智能体当前正在编辑的笔记，便于直接操作。",
     "va.autoApprove": "自动执行写操作", "va.autoApproveDesc": "关闭后，每次创建/修改笔记前会先请求确认。",
@@ -549,10 +549,10 @@ const STRINGS = {
     "va.welcome": "I'm your vault agent. Ask me anything, or have me **search, create, and edit** notes.\n\nPick a provider and paste an API key in settings. You can configure **multiple agents** and switch instantly from the header; the conversation is shared.",
     "va.agentsHeading": "Agents", "va.agentsHeadingDesc": "Each agent keeps its own provider, key and prompts; the conversation is shared, so switching keeps the context.",
     "va.newAgent": "New blank agent",
-    "va.magpieAgentName": "Local gateway", "va.magpieModels": "Gateway models (read live)", "va.magpieModelsRefresh": "Reload",
-    "va.magpieModelsLoading": "Reading the gateway model list…", "va.magpieModelsEmpty": "The gateway returned no models. Check the service is running and has at least one upstream enabled.",
-    "va.magpieModelsLoaded": "{n} models loaded", "va.magpieUnreachable": "Cannot reach the gateway ({url}). Check that it is running, or point Base URL at its actual port.",
-    "va.magpieModelPicked": "Local gateway agent created, model: {model}",
+    "va.gatewayAgentName": "Local gateway", "va.gatewayModels": "Gateway models (read live)", "va.gatewayModelsRefresh": "Reload",
+    "va.gatewayModelsLoading": "Reading the gateway model list…", "va.gatewayModelsEmpty": "The gateway returned no models. Check the service is running and has at least one upstream enabled.",
+    "va.gatewayModelsLoaded": "{n} models loaded", "va.gatewayUnreachable": "Cannot reach the gateway ({url}). Check that it is running, or point Base URL at its actual port.",
+    "va.gatewayModelPicked": "Local gateway agent created, model: {model}",
     "va.memoryNotes": "Save conversations as vault memory", "va.memoryNotesDesc": "After every turn, update the memory note and schedule reviews on a forgetting curve (1/2/4/7/15/30/60/120/240 days). The storage folder can be changed below.",
     "va.memoryFailed": "Could not write the memory note {file} — check that the vault is writable.",
     "va.memoryReviewTitle": "{n} memories are due today — do you still remember them?", "va.memoryRecalled": "Remembered", "va.memoryForgotten": "Forgot",
@@ -579,7 +579,7 @@ const STRINGS = {
     "va.temperature": "Temperature", "va.maxTokens": "Max tokens per reply", "va.maxTokensDesc": "Upper bound on the tokens generated in one reply.",
     "va.autoMaxTokens": "Derive the limit from the model", "va.autoMaxTokensDesc": "When on, each turn uses the selected model’s output ceiling; turn it off to set a fixed value below.",
     "va.maxTokensAuto": "Auto: {model} allows {n} tokens per reply (unknown models use 8192)",
-    "va.maxTokensAutoMagpie": "Auto: uses the ceiling reported by the gateway (routing groups use the lowest member limit)",
+    "va.maxTokensAutoGateway": "Auto: uses the ceiling reported by the gateway (routing groups use the lowest member limit)",
     "va.maxIterations": "Max tool calls per turn", "va.autoContext": "Include active note path",
     "va.autoContextDesc": "Tells the agent which note you are editing, so it can act on it directly.",
     "va.autoApprove": "Auto-approve write actions", "va.autoApproveDesc": "When off, every create/edit asks for confirmation first.",
@@ -1871,9 +1871,8 @@ async function runAnthropicLoop(opts) {
 }
 
 // ============================ profiles / providers / limits ============================
-const MAGPIE_APP_ID = "ai-vault-agent", MAGPIE_KEY = "", MAGPIE_BASE_URL = "";
 const PROVIDERS = [
-  { id: "magpie", label: "本地网关 / Local gateway", baseUrl: "", models: [], protocol: "openai", catalog: true, hint: "任何 OpenAI 兼容的本机/局域网服务（ollama、lmstudio、自建网关等）：填 Base URL，模型列表从其 /v1/models 读取，点「重新读取」刷新。" },
+  { id: "gateway", label: "本地网关 / Local gateway", baseUrl: "", models: [], protocol: "openai", catalog: true, hint: "任何 OpenAI 兼容的本机/局域网服务（ollama、lmstudio、自建网关等）：填 Base URL，模型列表从其 /v1/models 读取，点「重新读取」刷新。" },
   { id: "deepseek", label: "DeepSeek 深度求索", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-v4.1-flash", "deepseek-v4-pro"], protocol: "openai", hint: "V4.1 Flash 的官方调用名为 deepseek-flash（同一模型）；以 api.deepseek.com 实际返回为准" },
   { id: "glm", label: "智谱 GLM (bigmodel.cn)", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai", hint: "模型 ID 以 bigmodel.cn 控制台为准" },
   { id: "zai", label: "Z.ai (GLM 海外版)", baseUrl: "https://api.z.ai/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai" },
@@ -1908,12 +1907,12 @@ function applyProviderPreset(profile, providerId) {
   if (preset.catalog) { if (!String(profile.model).includes("/")) profile.model = ""; }
   else profile.model = preset.models[0] ?? profile.model;
   if (preset.defaultApiKey) profile.apiKey = preset.defaultApiKey;
-  else if (profile.apiKey === MAGPIE_KEY) profile.apiKey = "";
 }
 const normBase = (u) => String(u ?? "").trim().replace(/\/+$/, "");
 function reconcileProviderIds(profiles) {
   let changed = false;
   for (const p of profiles) {
+    if (p.providerId === "magpie") { p.providerId = "gateway"; changed = true; }
     const preset = PROVIDERS.find((x) => x.id === p.providerId);
     if (preset && normBase(preset.baseUrl) !== normBase(p.baseUrl)) {
       const match = PROVIDERS.find((x) => normBase(x.baseUrl) === normBase(p.baseUrl));
@@ -1944,13 +1943,13 @@ function maxOutputForModel(model) {
   for (const [re, n] of OUTPUT_RULES) if (re.test(bare)) return n;
   return DEFAULT_MAX_OUTPUT;
 }
-// Magpie
-function magpieModelsUrl(baseUrl) {
+// Gateway
+function gatewayModelsUrl(baseUrl) {
   const base = String(baseUrl ?? "").trim().replace(/\/+$/, "");
   if (!base) return "";
   return /\/v\d+$/.test(base) ? base + "/models" : base + "/v1/models";
 }
-function parseMagpieModels(json) {
+function parseGatewayModels(json) {
   const arr = json && Array.isArray(json.data) ? json.data : (Array.isArray(json) ? json : []);
   const out = [];
   for (const m of arr) {
@@ -1973,7 +1972,7 @@ function modelOutputLimit(models, modelId) {
   const m = models.find((x) => x.id === modelId);
   return m && m.maxOutputTokens > 0 ? m.maxOutputTokens : null;
 }
-function pickDefaultMagpieModel(models, current) {
+function pickDefaultGatewayModel(models, current) {
   if (!models || !models.length) return "";
   if (current && models.some((m) => m.id === current)) return current;
   const auto = models.find((m) => m.id.startsWith("auto/"));
@@ -3667,7 +3666,7 @@ class PilotView extends ItemView {
 
 // ============================ 设置页 ============================
 class KuAgentSettingTab extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; this.magpieFailedUrl = null; }
+  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; this.gatewayFailedUrl = null; }
   get t() { return this.plugin.t; }
   get s() { return this.plugin.settings; }
   get profile() { return this.plugin.profile; }
@@ -3709,7 +3708,7 @@ class KuAgentSettingTab extends PluginSettingTab {
       S().setName(t("va.baseUrl")).addText((tx) => { tx.setPlaceholder("https://api.example.com/v1").setValue(p.baseUrl).onChange(async (v) => { p.baseUrl = v.trim(); await save(); }); });
       S().setName(t("va.apiKey")).setDesc(t("va.apiKeyDesc")).addText((tx) => { tx.inputEl.type = "password"; tx.setPlaceholder("sk-…").setValue(p.apiKey).onChange(async (v) => { p.apiKey = v.trim(); await save(); }); });
       S().setName(t("va.proxy")).setDesc(t("va.proxyDesc")).addText((tx) => { tx.setPlaceholder("http://127.0.0.1:9000").setValue(p.proxyUrl).onChange(async (v) => { p.proxyUrl = v.trim(); await save(); }); });
-      S().setName(t("va.model")).setDesc(t("va.modelDesc")).addText((tx) => { tx.setValue(p.model).onChange(async (v) => { p.model = v.trim(); if (p.autoMaxTokens && p.providerId !== "magpie") p.maxTokens = maxOutputForModel(p.model); await save(); }); });
+      S().setName(t("va.model")).setDesc(t("va.modelDesc")).addText((tx) => { tx.setValue(p.model).onChange(async (v) => { p.model = v.trim(); if (p.autoMaxTokens && p.providerId !== "gateway") p.maxTokens = maxOutputForModel(p.model); await save(); }); });
       this.renderModelChips(body, p);
       S().setName(t("settings.testConnection")).setDesc(t("settings.test.desc")).addButton((b) => b.setButtonText(t("settings.testConnection")).onClick(async () => {
         try { const models = await this.plugin.testConnection(); new Notice(t("settings.test.ok", { n: models.length })); }
@@ -3723,7 +3722,7 @@ class KuAgentSettingTab extends PluginSettingTab {
       if (!p.autoMaxTokens) {
         S().setName(t("va.maxTokens")).setDesc(t("va.maxTokensDesc")).addText((tx) => { tx.setValue(String(p.maxTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n > 0) { p.maxTokens = n; await save(); } }); });
       } else {
-        body.createDiv({ cls: "va-hint", text: p.providerId === "magpie" ? t("va.maxTokensAutoMagpie") : t("va.maxTokensAuto", { model: p.model, n: maxOutputForModel(p.model) }) });
+        body.createDiv({ cls: "va-hint", text: p.providerId === "gateway" ? t("va.maxTokensAutoGateway") : t("va.maxTokensAuto", { model: p.model, n: maxOutputForModel(p.model) }) });
       }
       S().setName(t("va.maxIterations")).addText((tx) => { tx.setValue(String(p.maxIterations)).onChange(async (v) => { const n = parseInt(v, 10); if (n > 0) { p.maxIterations = n; await save(); } }); });
     } else if (this.activeTab === "retrieval") {
@@ -3821,13 +3820,13 @@ class KuAgentSettingTab extends PluginSettingTab {
     const preset = PROVIDERS.find((x) => x.id === profile.providerId);
     const isCatalog = preset && preset.catalog;
     if (!isCatalog && (!preset || !preset.models || !preset.models.length)) return;
-    const set = new Setting(container).setName(isCatalog ? t("va.magpieModels") : t("va.modelPreset"));
+    const set = new Setting(container).setName(isCatalog ? t("va.gatewayModels") : t("va.modelPreset"));
     const bar = set.settingEl.createDiv({ cls: "va-chip-bar" });
     const paint = (models, statusText) => {
       bar.empty();
       if (isCatalog) {
-        const reload = bar.createEl("button", { cls: "va-chip-reload", text: t("va.magpieModelsRefresh") });
-        reload.addEventListener("click", async () => { plugin.catalogCache = null; const m = await plugin.cachedMagpieModels(profile); paint(m ? m.models : null, m ? t("va.magpieModelsLoaded", { n: m.models.length }) : t("va.magpieUnreachable", { url: magpieModelsUrl(profile.baseUrl) })); });
+        const reload = bar.createEl("button", { cls: "va-chip-reload", text: t("va.gatewayModelsRefresh") });
+        reload.addEventListener("click", async () => { plugin.catalogCache = null; const m = await plugin.cachedGatewayModels(profile); paint(m ? m.models : null, m ? t("va.gatewayModelsLoaded", { n: m.models.length }) : t("va.gatewayUnreachable", { url: gatewayModelsUrl(profile.baseUrl) })); });
         bar.createSpan({ cls: "va-chip-status", text: statusText || "" });
       }
       const list = isCatalog ? (models || []) : preset.models;
@@ -3840,8 +3839,8 @@ class KuAgentSettingTab extends PluginSettingTab {
       }
     };
     if (isCatalog) {
-      plugin.cachedMagpieModels(profile).then((m) => { if (!bar.isConnected) return; paint(m ? m.models : null, m ? t("va.magpieModelsLoaded", { n: m.models.length }) : t("va.magpieUnreachable", { url: magpieModelsUrl(profile.baseUrl) })); });
-      paint(null, t("va.magpieModelsLoading"));
+      plugin.cachedGatewayModels(profile).then((m) => { if (!bar.isConnected) return; paint(m ? m.models : null, m ? t("va.gatewayModelsLoaded", { n: m.models.length }) : t("va.gatewayUnreachable", { url: gatewayModelsUrl(profile.baseUrl) })); });
+      paint(null, t("va.gatewayModelsLoading"));
     } else paint(null, "");
   }
 }
@@ -4223,25 +4222,25 @@ class KuAgentPlugin extends Plugin {
     }
   }
   searchSettings() { const p = this.profile; return { mode: p.searchMode, providerId: p.providerId, apiKey: p.searchApiKey, maxResults: p.searchMaxResults, depth: p.searchDepth }; }
-  async fetchMagpieModels(profile) {
-    const url = magpieModelsUrl(profile.baseUrl);
+  async fetchGatewayModels(profile) {
+    const url = gatewayModelsUrl(profile.baseUrl);
     if (!url) throw new Error("Base URL 为空 / empty base URL");
     const headers = {}; if (profile.apiKey) headers.Authorization = "Bearer " + profile.apiKey;
     const res = await withTimeout(requestUrl({ url, method: "GET", headers, throw: false }), 10000, "model list");
     if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
     let body = null; try { body = res.json ?? JSON.parse(res.text); } catch (_) { body = null; }
-    return parseMagpieModels(body);
+    return parseGatewayModels(body);
   }
-  async cachedMagpieModels(profile) {
-    const url = magpieModelsUrl(profile.baseUrl);
+  async cachedGatewayModels(profile) {
+    const url = gatewayModelsUrl(profile.baseUrl);
     if (this.catalogCache && this.catalogCache.url === url && Date.now() - this.catalogCache.at < 60000) return this.catalogCache;
-    try { const models = await this.fetchMagpieModels(profile); this.catalogCache = { url, at: Date.now(), models }; return this.catalogCache; }
+    try { const models = await this.fetchGatewayModels(profile); this.catalogCache = { url, at: Date.now(), models }; return this.catalogCache; }
     catch (_) { return null; }
   }
   async adoptCatalogModel(profile) {
-    const cat = await this.cachedMagpieModels(profile);
+    const cat = await this.cachedGatewayModels(profile);
     if (!cat) return null;
-    const picked = pickDefaultMagpieModel(cat.models, profile.model);
+    const picked = pickDefaultGatewayModel(cat.models, profile.model);
     if (picked) profile.model = picked;
     if (profile.autoMaxTokens) { const limit = modelOutputLimit(cat.models, profile.model); if (limit) profile.maxTokens = limit; }
     await this.saveSettings();
@@ -4250,8 +4249,8 @@ class KuAgentPlugin extends Plugin {
   async effectiveMaxTokens(profile) {
     if (!profile.autoMaxTokens) return Math.min(profile.maxTokens || 8192, 32768);
     let value = maxOutputForModel(profile.model);
-    if (profile.providerId === "magpie") {
-      const cat = await this.cachedMagpieModels(profile);
+    if (profile.providerId === "gateway") {
+      const cat = await this.cachedGatewayModels(profile);
       const limit = cat ? modelOutputLimit(cat.models, profile.model) : 0;
       value = limit || profile.maxTokens;
     }

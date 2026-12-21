@@ -70,11 +70,11 @@ Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto`
 
 ## 🛠 Install (manual / beta)
 
-Drop `main.js`, `manifest.json`, `styles.css` into `Vault/.obsidian/plugins/ku-agent/`, then enable it in Settings → Community plugins. The three files are attached to every [GitHub release](https://github.com/qishangjh/ku-agent/releases) (there's also `ku-agent.zip` for convenience).
+Drop `main.js`, `manifest.json`, `styles.css` into `Vault/.obsidian/plugins/ku-agent/`, then enable it in Settings → Community plugins. The three files are attached to every [GitHub release](https://github.com/qishangjh/ku-agent/releases).
 
 ## 🧭 Development
 
-No build step: the plugin is a single hand-written CommonJS `main.js` + `styles.css`. Edit, save, reload Obsidian. Architecture notes live in [ARCHITECTURE.md](ARCHITECTURE.md).
+The human-editable sources are `src/main.js` (hand-written CommonJS) and `src/styles.css`. `npm run build` copies them to the plugin root as `main.js` / `styles.css` and syntax-checks the result — the very same command runs in CI, where release assets are rebuilt from source and cryptographically attested, so every published `main.js` is reproducible. For day-to-day hacking: edit `src/`, `npm run build`, reload Obsidian. Architecture notes live in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## License
 
