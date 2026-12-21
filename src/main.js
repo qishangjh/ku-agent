@@ -3463,6 +3463,18 @@ class AgentView extends ItemView {
         } catch (e) { return { ok: false, content: "semantic search failed: " + (e.message || e) }; }
       }
       if (name === WEB_SEARCH_TOOL_NAME) return searchExecutor(name, args);
+      if (name === "remember_fact") {
+        try { const a = JSON.parse(args || "{}"); const fact = await this.plugin.saveMemoryFact(a); return { ok: true, content: "Saved memory " + fact.id + ": " + fact.content }; }
+        catch (e) { return { ok: false, content: "Memory save failed: " + (e.message || e) }; }
+      }
+      if (name === "search_memory") {
+        try { const a = JSON.parse(args || "{}"); const facts = await this.plugin.findMemoryFacts(String(a.query || ""), Math.min(10, Math.max(1, Number(a.limit) || 5))); return { ok: true, content: facts.length ? facts.map((fact) => "[" + fact.id + "] (" + fact.category + ") " + fact.content).join("\\n") : "No matching durable memories found." }; }
+        catch (e) { return { ok: false, content: "Memory search failed: " + (e.message || e) }; }
+      }
+      if (name === "forget_memory") {
+        try { const a = JSON.parse(args || "{}"); const ok = await this.plugin.forgetMemoryFact(String(a.id || "")); return { ok, content: ok ? "Memory deleted." : "Memory ID not found." }; }
+        catch (e) { return { ok: false, content: "Memory deletion failed: " + (e.message || e) }; }
+      }
       return vaultExecutor.execute(name, args);
     } };
     const maxTokens = await this.plugin.effectiveMaxTokens(profile);
@@ -4389,11 +4401,8 @@ class KuAgentPlugin extends Plugin {
   }
   async findMemoryFacts(query, limit = 5) {
     const data = await this.readMemoryData();
-    const facts = searchMemoryFacts(data.facts, query, limit);
-    const now = Date.now();
-    for (const f of facts) f.lastUsedAt = now;
-    if (facts.length) await this.writeMemoryFile(data.sessions, now, data.facts);
-    return facts;
+    // Retrieval is read-only: avoid rewriting the shared OneDrive note on every prompt.
+    return searchMemoryFacts(data.facts, query, limit);
   }
   async forgetMemoryFact(id) {
     const data = await this.readMemoryData();
