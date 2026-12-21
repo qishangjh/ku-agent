@@ -1,0 +1,39 @@
+# KU Agent 架构（1.0 现状，2026-12-21 更新）
+
+原名 Vault Pilot，2026-12-21（1.0.0）起全面更名 **KU Agent**（助手人格名 **kuku**）：插件 `id`、目录名、视图类型 id、类名（`KuAgentPlugin/Runtime/SettingTab`）、console 前缀均已切到 `ku-agent`；升级时数据文件随目录迁移，无需重建索引。单一代码库，手写 CommonJS `main.js`（~4390 行，无构建步骤）。双端可用（requestUrl / vault.adapter / atob / Platform.isMobile）。
+
+## 数据文件（插件目录内，经 vault.adapter 读写）
+- `data.json` — 设置 + 聊天会话 + 历史（saveData 全量）
+- `cache.json` — 向量索引 v4：`{version:4, embeddingModel, index:{notes:{path:{mtime,hash,chunkIds}}, chunks:{id:{id,path,heading,text}}}, vectors:{model,dim,vectors:{id:base64(Float32LE)}}}`
+  - **chunk id = `path#FNV1a(heading\u0001text)`**（内容哈希，2026-12-21 起）：位置无关，编辑只换变化节的 id；`VaultIndex.sync` 带文本复用池，未变 chunk 保留旧 id → 向量零重嵌。旧偏移 id 缓存迁移时按文本全等继承，不触发重嵌。
+- `history.jsonl` — agent 追加转录（>2.5MB 自动滚动保尾 1.5MB；记录已瘦身：reasoning≤800、工具结果≤500 字符）
+- 记忆笔记：默认 `99-系统/04-插件配置/记忆.md`（frontmatter + 条目 + 末尾 JSON 块；**不入索引**，防回灌雪球；横幅署名已随改名更新为 KU Agent）
+
+## UI 样式（2026-12-21 起全部在 styles.css）
+- `styles.css` = 基础样式（1–198 行）+ ChatGPT 皮肤（**:200 起，原 main.js `VP_CHATGPT_CSS` 整块迁出**，源序保持原注入优先级）。改样式只动这个文件，Hot Reload 保存即预览。
+- main.js 内不再有 CSS 模板串；`<style>` 注入与 onunload 移除逻辑已删。
+- UI 精简（1.0）：ChatView 无标题行/无语言按钮/无设置齿轮；首行 = 「AI 对话 / 知识工作台」标签药丸（宽 100%，flex 自适应侧栏），次行 = 会话条。叶子标签标题 `getDisplayText` 返回 `"·"`。语言切换入口仅剩设置页下拉。
+
+## 关键组件
+- **Transport / chatCompletion**（OpenAI + Anthropic）：流式。`buildOpenAIPayload`（:743）：qwen 系 `low`=快速档发 `enable_thinking:false`（不发 reasoning_effort）；`medium/high/xhigh` 发 `thinking_budget=2048×{1,4,8}` 阶梯；`auto`=不发思考参数。端点 400/422 拒绝思考参数时 `cfg.noReasoning` 熔断重发（不断流）。Anthropic 走原生 `thinking`。
+- **Indexer**：loadCache 异步（`ensureLoaded` 去重 promise，onload 不阻塞）；listMarkdownFiles 排除记忆文件；sync 复用池；persist 防抖 `persistSoon(10s)`（onunload flushPersist）；retrieve 先 ensureLoaded。
+- **Agent 循环**（sendUnified/chatCompletion 路径）：工具集 22（fs/search/index/web/remember/spawn/plan_mode/task）；`confirmWrite` 门：profile.autoApprove → 直通，否则 planTrust 未解锁写时仅非 dangerous 直通，再否则弹确认。**sanitize 曾写死 autoApprove=true（12-20 回归），已修**。
+- **上下文压缩**：estimateTokens CJK 感知；`effectiveMaxTokens` = min(profile.maxTokens||8192, 探测值, 32768)；预算 maxInputTokens 截历史；summarizeHistory 滚动摘要。
+- **记忆**：mergeSession 只回写可复用事实（无变化早退）；readMemoryEntries cachedRead 比对后写盘。
+- **撤销**：modify/delete/create 前记录，`persistUndoStackSoon(5s)` 防抖。
+
+## 统一设置要点（DEFAULT_SETTINGS + sanitizeSettings）
+topK 8 / contextBudgetTokens 3500 / maxInputTokens / maxOutputTokens；profile：protocol、model、maxTokens、maxIterations、autoApprove(false)、searchMode；全局：agentReasoningEffort（low|medium|high|xhigh|auto，**默认 auto**）、thinkingBudget（默认 2048）、autoCompactTokens、autoMaxTokens、history。
+
+## 视图
+`ku-agent-chat`（RAG：对话/整理/整合）、`ku-agent-agent`（工具循环 + 知识工作台 5 tab）、`ku-agent-pilot`（编排）。
+
+## 修改纪律
+- 1.0 起开发期 .bak 备份已清理；再改前先另存或用 git。
+- 静态验证：`node --check main.js`；索引层纯函数可临时写冒烟脚本（chunkNote/sync/复用率），验证后删除。
+- apply_patch：`-` 行必须整行原文；hunk 按文件顺序。
+
+## 观察项（未做）
+- qwen3.8-flash 若无视 `thinking_budget`：考虑混合思考档位模型（qwen-plus 可关思考）。
+- 检索词构造仍带完整用户消息（历史已瘦身，影响有限）。
+- 单文件 4500 行的模块化拆分（README 路线）。

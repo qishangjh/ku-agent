@@ -1,45 +1,76 @@
-# KU Agent
+<div align="center">
 
-An all-in-one AI knowledge assistant for Obsidian: RAG Q&A with citations, an agentic note-editing workspace with tool use and undo, and a "decompose → confirm → execute" task orchestrator.
+# 🪶 KU Agent
 
-KU Agent 是一个面向 Obsidian 的 AI 知识助手与知识库工作台，把对话、检索、整理和智能体编辑整合在同一个侧边栏里。
+**All-in-one AI knowledge assistant for Obsidian.**
+对话 · 检索 · 整理 · 智能体编辑，一个侧边栏全搞定。
 
-## Features 功能
+[![Release](https://img.shields.io/github/v/release/qishangjh/ku-agent?color=7c5cff&label=release)](https://github.com/qishangjh/ku-agent/releases)
+[![Downloads](https://img.shields.io/github/downloads/qishangjh/ku-agent/total?color=2da44e&label=downloads)](https://github.com/qishangjh/ku-agent/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Platform](https://img.shields.io/badge/desktop%20%C2%B7%20mobile-483699)](#-install-manual--beta)
 
-- **Fused RAG chat 融合问答** — local vector index (configurable embedding model, content-hash chunk ids so edits only re-embed changed sections), retrieval-grounded answers with citations. 本地向量索引 + 引用溯源。
-- **Agent workspace 智能体工作台** — 22 tools (read/search/create/edit/move/delete notes, web search, semantic search, memory, sub-agents, plan/task) with write confirmation gates and a full **undo stack** for every agent write. 工具循环 + 写入门禁 + 撤销。
-- **Task orchestrator 任务编排** — complex requests are decomposed into steps, shown for confirmation, then executed. 拆解→确认→执行。
-- **Memory 记忆** — reusable facts are written to a memory note (kept out of the index to avoid feedback loops). 跨会话记忆笔记。
-- **Context management 上下文管理** — CJK-aware token estimation, rolling summaries for long conversations. 自动压缩长对话。
-- **Provider-agnostic 多服务商** — any OpenAI-compatible or Anthropic-compatible endpoint (DeepSeek, Qwen/DashScope, GLM, Kimi, OpenRouter, local gateways such as ollama/LM Studio via `/v1/models` catalog…), with per-profile models, reasoning effort / thinking budget, and a built-in service preset list.
-- **Bilingual UI 中英双语** — interface and assistant prompts switch in settings.
-- **Mobile-friendly 双端可用** — no native dependencies; uses Obsidian `requestUrl` / `vault.adapter` only.
+</div>
 
-## Privacy 隐私
+> KU Agent turns your vault into an AI workspace: **citation-backed RAG chat**, a **22-tool agent** that edits notes *with an undo stack*, a **decompose → confirm → execute** task orchestrator, and a **local-first** hybrid index — on top of any OpenAI-/Anthropic-compatible provider you already use.
 
-- All data lives in your vault's plugin folder (`data.json`, `cache.json`, …). Nothing is sent anywhere except the model endpoints **you** configure.
-- API keys are entered by you in settings and stored locally; they are never bundled or transmitted by the plugin itself.
-- 索引、历史、密钥全部只存在本地插件目录；除你配置的模型 API 外不发生任何网络请求。
+---
 
-## Install 安装
+## ✨ Highlights
 
-1. Obsidian → Settings → Community plugins → Browse, search **KU Agent** and install (once listed in the community directory).
-2. 或在浏览器打开 `obsidian://show-plugin?id=ku-agent`。
-3. Manual: put `main.js`, `manifest.json`, `styles.css` into `Vault/.obsidian/plugins/ku-agent/` and enable it.
+| | Feature | |
+|---|---|---|
+| 💬 | **Fused RAG chat** — every answer is grounded in your notes with clickable citations. | 每个回答都带原文引用 |
+| 🧰 | **Agent workspace** — read / search / create / edit / move / delete notes, web search, memory, sub-agents, planning — with write-confirmation gates. | 工具循环 + 写入门禁 |
+| ↩️ | **Undo stack** — every agent write is revertible, one click, across sessions. | 智能体改的每笔都可撤销 |
+| 🧩 | **Task orchestrator** — big requests become a step list you approve before execution. | 拆解 → 确认 → 执行 |
+| 🔎 | **Hybrid index** — keyword + vector retrieval; content-hash chunk IDs mean edits only re-embed changed sections. | 增量向量索引 |
+| 🔌 | **Provider-agnostic** — DeepSeek, Qwen, GLM, Kimi, OpenRouter, or a fully local gateway. No lock-in, no bundled keys. | 任意兼容端点 |
+| 🧠 | **Memory & context care** — cross-session memory notes, CJK-aware token estimation, rolling summaries for long chats. | 长对话自动压缩 |
+| 🌏 | **Bilingual UI** & **mobile-ready** — interface in 中文/English, no native deps, works on phones. | 中英双语 · 双端可用 |
 
-Then open the KU Agent sidebar and add a provider (base URL + API key + model) in settings.
+## 🚀 Quick start
 
-## Setup 配置要点
+1. **Install** — Obsidian → Settings → Community plugins → search **KU Agent** (or [install manually](#-install-manual--beta) for the beta).
+2. **Add a provider** — in the plugin settings, create a chat profile with your base URL, API key and model ([examples](#-provider-recipes)).
+3. **Open the sidebar** — click the KU Agent ribbon icon. Ask something from your notes; answers arrive with citations.
 
-- **Chat profiles** — one per provider/model; set max output tokens & iterations; optionally auto-approve writes per profile.
-- **Embeddings** — configure an OpenAI-compatible embeddings endpoint once to enable semantic search; the index builds on first run.
-- **Web search** — optional Tavily key for the agent's `web_search` tool.
-- **Reasoning** — `auto` (default, endpoint decides), `low` (fast tier), `medium/high/xhigh` (thinking-budget ladder for models that support it).
+Enable semantic search by configuring an OpenAI-compatible embeddings endpoint once — the index builds itself in the background on first run.
 
-## Build 开发
+## 📸 Screenshots
 
-No build step — the plugin is a single hand-written CommonJS `main.js`. Edit `main.js` / `styles.css`, save, and reload Obsidian.
+> *Coming soon — the Chat tab, Agent workspace diff review, and the orchestrator confirmation card.*
+
+## 🔌 Provider recipes
+
+Any endpoint speaking the OpenAI or Anthropic wire protocol works. Common starting points:
+
+| Provider | Base URL | Notes |
+|---|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` | reasoning toggle via thinking budget |
+| Qwen (DashScope) | `https://dashscope.aliyuncs.com/compatible-mode/v1` | also serves embeddings |
+| Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` | |
+| Moonshot Kimi | `https://api.moonshot.cn/v1` | |
+| OpenRouter | `https://openrouter.ai/api/v1` | one key, many models |
+| Ollama (local) | `http://localhost:11434/v1` | model list auto-discovered |
+| LM Studio (local) | `http://localhost:1234/v1` | |
+
+Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto` / `fast` / `balanced` / `deep`), optional auto-approve for writes.
+
+## 🔒 Privacy
+
+- Everything — index, history, API keys — stays in `Vault/.obsidian/plugins/ku-agent/`. **Nothing** leaves your machine except requests to the model endpoints *you* configure.
+- The plugin ships no keys, no telemetry, no remote code.
+- 索引、历史、密钥全部只存本地插件目录；除你配置的模型 API 外不发生任何网络请求。
+
+## 🛠 Install (manual / beta)
+
+Drop `main.js`, `manifest.json`, `styles.css` into `Vault/.obsidian/plugins/ku-agent/`, then enable it in Settings → Community plugins. The three files are attached to every [GitHub release](https://github.com/qishangjh/ku-agent/releases) (there's also `ku-agent.zip` for convenience).
+
+## 🧭 Development
+
+No build step: the plugin is a single hand-written CommonJS `main.js` + `styles.css`. Edit, save, reload Obsidian. Architecture notes live in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © [qishangjh](https://github.com/qishangjh)
