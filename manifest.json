@@ -3,7 +3,7 @@
   "name": "KU Agent",
   "version": "1.0.0",
   "minAppVersion": "1.7.2",
-  "description": "全能笔记助手 KU Agent：合并 RAG 引用问答、向量索引检索、笔记整理整合、多智能体 agentic 编辑与「拆解→确认→执行」任务编排。",
+  "description": "全能笔记助手 KU Agent：合并 RAG 引用问答、向量索引检索、笔记整理整合、多智能体 agentic 编辑与「拆解→确认→执行」任务编排.",
   "author": "qishangjh",
   "isDesktopOnly": false
 }
