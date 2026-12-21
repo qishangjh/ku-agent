@@ -2108,12 +2108,17 @@ function upsertMemoryFact(facts, input, now = Date.now()) {
   facts.push(fact); return fact;
 }
 function searchMemoryFacts(facts, query, limit = 5) {
-  const terms = String(query || "").toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((x) => x.length > 1).slice(0, 24);
-  if (!terms.length) return [];
+  const raw = String(query || "").toLowerCase();
+  const terms = raw.split(/[^\p{L}\p{N}_-]+/u).filter((x) => x.length > 1);
+  const cjk = raw.match(/[\u3400-\u9fff]/g) || [];
+  if (cjk.length === 1) terms.push(cjk[0]);
+  for (let i = 0; i < cjk.length - 1; i++) terms.push(cjk[i] + cjk[i + 1]);
+  const unique = [...new Set(terms)].slice(0, 32);
+  if (!unique.length) return [];
   return facts.filter((f) => f.status === "active").map((f) => {
     const hay = (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase();
-    const hits = terms.reduce((n, term) => n + (hay.includes(term) ? 1 : 0), 0);
-    return { fact: f, score: hits / terms.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 };
+    const hits = unique.reduce((n, term) => n + (hay.includes(term) ? 1 : 0), 0);
+    return { fact: f, score: hits / unique.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 };
   }).filter((x) => x.score > 0.08).sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.fact);
 }
 function sessionPoints(events) {
