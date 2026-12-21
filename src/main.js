@@ -2078,7 +2078,10 @@ function normalizeMemorySessions(arr) {
 }
 function normalizeMemoryFacts(arr) {
   if (!Array.isArray(arr)) throw new Error("memory facts must be an array");
-  return arr.filter((f) => f && typeof f.id === "string" && typeof f.content === "string" && f.content.trim()).map((f) => ({
+  if (arr.some((f) => !f || typeof f !== "object" || Array.isArray(f) || typeof f.id !== "string" || !f.id || typeof f.content !== "string" || !f.content.trim())) {
+    throw new Error("memory facts contain an invalid record; original note was preserved");
+  }
+  return arr.map((f) => ({
     id: f.id, category: clip(f.category || "general", 32), content: clip(f.content, 500), source: clip(f.source || "", 240),
     confidence: clamp(num(f.confidence, 0.8), 0, 1), importance: clamp(num(f.importance, 3), 1, 5),
     created: num(f.created, Date.now()), updated: num(f.updated, Date.now()), lastUsedAt: num(f.lastUsedAt, 0),
