@@ -1,0 +1,13 @@
+# runtime data — never commit
+data.json
+cache.json
+history.jsonl
+sessions.json
+undo-stack.json
+*.bak*
+
+# dev
+node_modules/
+dist/
+tsconfig.json
+versions.json.tmp
