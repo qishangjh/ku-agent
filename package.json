@@ -1,12 +1,14 @@
 {
   "name": "ku-agent",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "KU Agent — vault chat, retrieval and agent workspace for Obsidian",
   "main": "main.js",
   "scripts": {
     "build": "node build.mjs"
   },
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/qishangjh/ku-agent.git"
