@@ -39,12 +39,19 @@ Enable semantic search by configuring an OpenAI-compatible embeddings endpoint o
 
 ## 📸 Screenshots
 
-**Chat** — answers carry inline citation chips; click one to jump to the source
-note.
-**Agent** — every vault write shows a unified diff preview card before it is
-applied, with per-file approve / deny and one-click undo.
-**Orchestrator** — a multi-step plan runs as a live checklist, with a script
-preview before execution and a final report card.
+**Chat** — streaming answers with inline citation chips; click one to jump to the source note.
+
+![Chat interface](docs/screenshots/chat.png)
+
+**Agent tools** — every vault read/write shows a collapsible tool-call card;
+diff preview with per-file approve / deny before any change lands.
+
+![Agent tool calls](docs/screenshots/tools.png)
+
+**Settings** — manage multiple OpenAI / Anthropic-compatible providers and
+pick a default model per profile.
+
+![Settings](docs/screenshots/settings.png)
 
 ## 🔌 Provider recipes
 
