@@ -26,7 +26,7 @@
 | 🧩 | **Task orchestrator** — big requests become a step list you approve before execution. | 拆解 → 确认 → 执行 |
 | 🔎 | **Hybrid index** — keyword + vector retrieval; content-hash chunk IDs mean edits only re-embed changed sections. | 增量向量索引 |
 | 🔌 | **Provider-agnostic** — DeepSeek, Qwen, GLM, Kimi, OpenRouter, or a fully local gateway. No lock-in, no bundled keys. | 任意兼容端点 |
-| 🧠 | **Memory & context care** — cross-session memory notes, CJK-aware token estimation, rolling summaries for long chats. | 长对话自动压缩 |
+| 🧠 | **Memory 2.0** — schema-v2 durable facts + episodic sessions, explicit remember/search/forget tools, relevant fact recall in agent context, fail-closed legacy migration. | 事实记忆 · 跨会话召回 · 安全迁移 |
 | 🌏 | **Bilingual UI** & **mobile-ready** — interface in 中文/English, no native deps, works on phones. | 中英双语 · 双端可用 |
 
 ## 🚀 Quick start
