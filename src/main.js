@@ -3423,13 +3423,7 @@ class AgentView extends ItemView {
     this.addUserBubble(input);
     this.messages.push({ role: "user", content: input });
     this.plugin.history.user(input);
-    let system = await this.buildSystemPrompt();
-    if (this.plugin.settings.memoryNotes) {
-      try {
-        const facts = await this.plugin.findMemoryFacts(input, 6);
-        if (facts.length) system += "\n\n## 相关长期记忆（供当前回答参考）\n" + facts.map((f) => "- [" + f.category + "] " + f.content).join("\n");
-      } catch (e) { console.warn("[ku-agent] memory recall skipped:", e); }
-    }
+    const system = await this.buildSystemPrompt();
     if (this.messages[0] && this.messages[0].role === "system") this.messages[0].content = system;
     else this.messages.unshift({ role: "system", content: system });
     const stream = this.beginStreamingBubble();
@@ -4408,9 +4402,11 @@ class KuAgentPlugin extends Plugin {
     if (!this.settings.memoryNotes || !this.settings.sessionId) return;
     const events = (await this.readHistoryEvents()).filter((e) => e.session === this.settings.sessionId);
     if (!events.some((e) => e.type === "user") || !events.some((e) => e.type === "assistant")) return;
-    const now = Date.now(), data = await this.readMemoryData();
-    const meta = { agent: this.profile.name, model: this.profile.model };
-    await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts);
+    try {
+      const now = Date.now(), data = await this.readMemoryData();
+      const meta = { agent: this.profile.name, model: this.profile.model };
+      await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts);
+    } catch (e) { console.error("[ku-agent] session memory update skipped; source data preserved", e); }
   }
   async openMemoryNote() {
     const file = this.memoryFilePath;
