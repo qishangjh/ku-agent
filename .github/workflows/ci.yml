@@ -19,5 +19,6 @@ jobs:
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund
+      - run: npm test
       - run: npm run build
       - run: node --check main.js
