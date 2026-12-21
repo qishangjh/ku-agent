@@ -1,4 +1,4 @@
-# KU Agent 架构（1.0 现状，2026-12-21 更新）
+# KU Agent 架构（1.1.0，Memory 2.0）
 
 原名 Vault Pilot，2026-12-21（1.0.0）起全面更名 **KU Agent**（助手人格名 **kuku**）：插件 `id`、目录名、视图类型 id、类名（`KuAgentPlugin/Runtime/SettingTab`）、console 前缀均已切到 `ku-agent`；升级时数据文件随目录迁移，无需重建索引。单一代码库，手写 CommonJS `main.js`（~4390 行，无构建步骤）。双端可用（requestUrl / vault.adapter / atob / Platform.isMobile）。
 
@@ -19,7 +19,7 @@
 - **Indexer**：loadCache 异步（`ensureLoaded` 去重 promise，onload 不阻塞）；listMarkdownFiles 排除记忆文件；sync 复用池；persist 防抖 `persistSoon(10s)`（onunload flushPersist）；retrieve 先 ensureLoaded。
 - **Agent 循环**（sendUnified/chatCompletion 路径）：工具集 22（fs/search/index/web/remember/spawn/plan_mode/task）；`confirmWrite` 门：profile.autoApprove → 直通，否则 planTrust 未解锁写时仅非 dangerous 直通，再否则弹确认。**sanitize 曾写死 autoApprove=true（12-20 回归），已修**。
 - **上下文压缩**：estimateTokens CJK 感知；`effectiveMaxTokens` = min(profile.maxTokens||8192, 探测值, 32768)；预算 maxInputTokens 截历史；summarizeHistory 滚动摘要。
-- **记忆**：mergeSession 只回写可复用事实（无变化早退）；readMemoryEntries cachedRead 比对后写盘。
+- **记忆（1.1.0 / Memory 2.0）**：`记忆.md` 数据块升级为 `{schemaVersion:2,sessions,facts}`；兼容旧版裸数组会话记录。`parseMemoryData` 对缺失/损坏/未知 schema 采取 fail-closed，写入前重读原文件，禁止静默覆盖。事实条目含 id/category/content/source/confidence/importance/created/updated/lastUsedAt/status/pinned/tags；提供 remember_fact / search_memory / forget_memory 工具，相关事实按关键词、固定状态、重要性和置信度排序后注入 ChatView 与 AgentView 上下文。
 - **撤销**：modify/delete/create 前记录，`persistUndoStackSoon(5s)` 防抖。
 
 ## 统一设置要点（DEFAULT_SETTINGS + sanitizeSettings）

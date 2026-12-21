@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((res) => window.setTimeout(res, ms));
 
 function normalizeBaseUrl(r) {
   let t = String(r ?? "").trim().replace(/\/+$/, "");
-  if (t === "") return "https://token.nau.edu.cn/v1";
+  if (t === "") return "https://api.deepseek.com";
   return /^https?:\/\//i.test(t) ? t : "https://" + t;
 }
 function normalizeFolder(r) {
@@ -1560,6 +1560,9 @@ function buildToolDefs() {
     { name: "move_note", x_write: true, description: "Move or rename a note to a new vault-relative Markdown path. Creates parent folders; refuses to overwrite an existing destination.", parameters: { type: "object", properties: { path: { type: "string", description: "Current vault-relative path" }, destination: { type: "string", description: "New vault-relative path ending in .md" } }, required: ["path", "destination"] } },
     { name: "append_note", x_write: true, description: "Append text to the end of an existing note (creates a leading blank line when needed).", parameters: { type: "object", properties: { path: { type: "string", description: "Vault-relative path" }, content: { type: "string", description: "Text to append" } }, required: ["path", "content"] } },
     { name: "read_properties", description: "Read frontmatter/properties and basic stats of a note.", parameters: { type: "object", properties: { path: { type: "string", description: "Vault-relative path" } }, required: ["path"] } },
+    { name: "remember_fact", x_write: true, description: "Save a durable user fact, preference, project decision or long-term goal to cross-session memory. Only save information explicitly stated or clearly confirmed by the user; avoid transient details and sensitive personal data.", parameters: { type: "object", properties: { category: { type: "string" }, content: { type: "string" }, source: { type: "string" }, confidence: { type: "number" }, importance: { type: "integer", minimum: 1, maximum: 5 }, tags: { type: "array", items: { type: "string" } }, pinned: { type: "boolean" } }, required: ["content"] } },
+    { name: "search_memory", description: "Search durable cross-session facts and preferences when prior preferences, decisions, projects or background are relevant.", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"] } },
+    { name: "forget_memory", x_write: true, description: "Permanently delete one memory fact by exact ID. Search memory first and confirm the target with the user before deletion.", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
 }
 function buildSemanticSearchToolDef(lang) {
@@ -1873,7 +1876,7 @@ async function runAnthropicLoop(opts) {
 // ============================ profiles / providers / limits ============================
 const PROVIDERS = [
   { id: "gateway", label: "本地网关 / Local gateway", baseUrl: "", models: [], protocol: "openai", catalog: true, hint: "任何 OpenAI 兼容的本机/局域网服务（ollama、lmstudio、自建网关等）：填 Base URL，模型列表从其 /v1/models 读取，点「重新读取」刷新。" },
-  { id: "deepseek", label: "DeepSeek 深度求索", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-v4.1-flash", "deepseek-v4-pro"], protocol: "openai", hint: "V4.1 Flash 的官方调用名为 deepseek-flash（同一模型）；以 api.deepseek.com 实际返回为准" },
+  { id: "deepseek", label: "DeepSeek 深度求索", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-flash", "deepseek-v4-pro"], protocol: "openai", hint: "使用 deepseek-flash 调用最新的 DeepSeek V4.1 Flash；模型列表以官方 API 为准" },
   { id: "glm", label: "智谱 GLM (bigmodel.cn)", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai", hint: "模型 ID 以 bigmodel.cn 控制台为准" },
   { id: "zai", label: "Z.ai (GLM 海外版)", baseUrl: "https://api.z.ai/api/paas/v4", models: ["glm-4.6", "glm-4.5-air"], protocol: "openai" },
   { id: "kimi", label: "Kimi (Moonshot 月之暗面)", baseUrl: "https://api.moonshot.cn/v1", models: ["kimi-k2-turbo-preview", "kimi-k2-preview", "moonshot-v1-32k"], protocol: "openai", hint: "K 系列模型 ID 以 platform.moonshot.cn 为准" },
@@ -1889,8 +1892,8 @@ const PROVIDERS = [
 ];
 const PROFILE_DEFAULTS = {
   protocol: "openai", providerId: "deepseek", baseUrl: "https://api.deepseek.com/v1", apiKey: "", proxyUrl: "",
-  model: "deepseek-v4.1-flash", temperature: 0.7, maxTokens: 8192, autoMaxTokens: true, maxIterations: 12,
-  autoContext: true, autoApprove: true, systemPrompt: "", searchMode: "off", searchApiKey: "", searchMaxResults: 5, searchDepth: "basic",
+  model: "deepseek-flash", temperature: 0.7, maxTokens: 8192, autoMaxTokens: true, maxIterations: 12,
+  autoContext: true, autoApprove: false, systemPrompt: "", searchMode: "off", searchApiKey: "", searchMaxResults: 5, searchDepth: "basic",
 };
 const newProfileId = () => "agent-" + newSessionId();
 function makeProfile(name, presetId) {
@@ -2063,23 +2066,78 @@ const dueEntries = (entries, now) => entries.filter((e) => e.nextReview <= now).
 function markReviewed(entry, now) { entry.reviews++; entry.lastReviewed = now; entry.nextReview = now + intervalDays(entry.reviews) * DAY_MS; }
 function markForgotten(entry, now) { entry.reviews = 0; entry.lastReviewed = now; entry.nextReview = now + DAY_MS; }
 const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
-function parseMemoryFile(text) {
-  const m = /<!--\s*memory:data\s*\n([\s\S]*?)\n\s*-->/.exec(String(text ?? ""));
-  if (!m) return [];
-  let arr; try { arr = JSON.parse(m[1]); } catch (_) { return []; }
-  if (!Array.isArray(arr)) return [];
-  const out = [];
-  for (const e of arr) {
-    if (!e || typeof e.session !== "string" || !e.session) continue;
-    out.push({
-      id: e.id ?? e.session, session: e.session, title: e.title ?? "（无标题对话）",
-      points: Array.isArray(e.points) ? e.points.filter((p) => p && p.q) : [],
-      turns: num(e.turns, 0), agent: e.agent ?? "", model: e.model ?? "",
-      created: num(e.created, 0), updated: num(e.updated, 0), reviews: num(e.reviews, 0),
-      lastReviewed: num(e.lastReviewed, 0), nextReview: num(e.nextReview, 0),
-    });
+function normalizeMemorySessions(arr) {
+  if (!Array.isArray(arr)) throw new Error("memory sessions must be an array");
+  return arr.filter((e) => e && typeof e.session === "string" && e.session).map((e) => ({
+    id: typeof e.id === "string" ? e.id : e.session, session: e.session,
+    title: typeof e.title === "string" ? e.title : "（无标题对话）",
+    points: Array.isArray(e.points) ? e.points.filter((p) => p && typeof p.q === "string").slice(0, 12).map((p) => ({ q: clip(p.q, 200), a: clip(p.a || "", 400) })) : [],
+    turns: num(e.turns, 0), agent: typeof e.agent === "string" ? e.agent : "", model: typeof e.model === "string" ? e.model : "",
+    created: num(e.created, 0), updated: num(e.updated, 0), reviews: num(e.reviews, 0), lastReviewed: num(e.lastReviewed, 0), nextReview: num(e.nextReview, 0),
+  }));
+}
+function normalizeMemoryFacts(arr) {
+  if (!Array.isArray(arr)) throw new Error("memory facts must be an array");
+  if (arr.some((f) => !f || typeof f !== "object" || Array.isArray(f) || typeof f.id !== "string" || !f.id || typeof f.content !== "string" || !f.content.trim())) {
+    throw new Error("memory facts contain an invalid record; original note was preserved");
   }
-  return out;
+  return arr.map((f) => ({
+    id: f.id, category: clip(f.category || "general", 32), content: clip(f.content, 500), source: clip(f.source || "", 240),
+    confidence: clamp(num(f.confidence, 0.8), 0, 1), importance: clamp(num(f.importance, 3), 1, 5),
+    created: num(f.created, Date.now()), updated: num(f.updated, Date.now()), lastUsedAt: num(f.lastUsedAt, 0),
+    status: ["archived", "deleted"].includes(f.status) ? f.status : "active", pinned: f.pinned === true,
+    tags: Array.isArray(f.tags) ? f.tags.filter((x) => typeof x === "string").slice(0, 12) : [],
+  }));
+}
+function parseMemoryData(text) {
+  const m = /<!--\s*memory:data\s*\n([\s\S]*?)\n\s*-->/.exec(String(text ?? ""));
+  if (!m) throw new Error("memory data block missing; refusing to overwrite the original note");
+  let raw;
+  try { raw = JSON.parse(m[1]); } catch (_) { throw new Error("memory data JSON is invalid; original note was preserved"); }
+  if (Array.isArray(raw)) return { schemaVersion: 2, sessions: normalizeMemorySessions(raw), facts: [] };
+  if (!raw || typeof raw !== "object" || ![1, 2].includes(raw.schemaVersion)) throw new Error("unsupported memory schema; refusing to overwrite");
+  return { schemaVersion: 2, sessions: normalizeMemorySessions(raw.sessions || []), facts: normalizeMemoryFacts(raw.facts || []) };
+}
+function parseMemoryFile(text) { try { return parseMemoryData(text).sessions; } catch (_) { return []; } }
+function mergeMemoryRecords(current, incoming, key, timestamp) {
+  const map = new Map();
+  for (const item of [...current, ...incoming]) {
+    const id = key(item);
+    const old = map.get(id);
+    if (!old || num(timestamp(item), 0) >= num(timestamp(old), 0)) map.set(id, item);
+  }
+  return [...map.values()];
+}
+function mergeMemoryFacts(current, incoming) {
+  return mergeMemoryRecords(current, incoming, (f) => f.id, (f) => f.updated);
+}
+function mergeMemorySessions(current, incoming) {
+  return mergeMemoryRecords(current, incoming, (e) => e.session, (e) => e.updated || e.created);
+}
+function memoryFactId() { return "mf_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8); }
+function upsertMemoryFact(facts, input, now = Date.now()) {
+  const content = clip(input && input.content, 500);
+  if (!content) throw new Error("memory content is required");
+  const category = clip(input.category || "general", 32);
+  const key = (v) => String(v || "").toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  const old = facts.find((f) => f.status === "active" && f.category === category && key(f.content) === key(content));
+  if (old) { old.content = content; old.updated = now; old.source = clip(input.source || old.source, 240); old.confidence = clamp(num(input.confidence, old.confidence), 0, 1); old.importance = clamp(num(input.importance, old.importance), 1, 5); old.pinned = input.pinned === true || old.pinned; return old; }
+  const fact = { id: memoryFactId(), category, content, source: clip(input.source || "", 240), confidence: clamp(num(input.confidence, 0.8), 0, 1), importance: clamp(num(input.importance, 3), 1, 5), created: now, updated: now, lastUsedAt: 0, status: "active", pinned: input.pinned === true, tags: Array.isArray(input.tags) ? input.tags.filter((x) => typeof x === "string").slice(0, 12) : [] };
+  facts.push(fact); return fact;
+}
+function searchMemoryFacts(facts, query, limit = 5) {
+  const raw = String(query || "").toLowerCase();
+  const terms = raw.split(/[^\p{L}\p{N}_-]+/u).filter((x) => x.length > 1);
+  const cjk = raw.match(/[\u3400-\u9fff]/g) || [];
+  if (cjk.length === 1) terms.push(cjk[0]);
+  for (let i = 0; i < cjk.length - 1; i++) terms.push(cjk[i] + cjk[i + 1]);
+  const unique = [...new Set(terms)].slice(0, 32);
+  if (!unique.length) return [];
+  return facts.filter((f) => f.status === "active").map((f) => {
+    const hay = (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase();
+    const hits = unique.reduce((n, term) => n + (hay.includes(term) ? 1 : 0), 0);
+    return { fact: f, hits, score: hits > 0 ? hits / unique.length + (f.pinned ? 0.35 : 0) + f.importance * 0.025 + f.confidence * 0.05 : 0 };
+  }).filter((x) => x.hits > 0 && x.score > 0.08).sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.fact);
 }
 function sessionPoints(events) {
   const points = [];
@@ -2113,33 +2171,19 @@ function mergeSession(entries, events, now, meta) {
 }
 const fmtDate = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const fmtStamp = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0"); return `${fmtDate(ms)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-function renderMemoryFile(entries, now) {
-  const due = dueEntries(entries, now);
-  const lines = [];
-  lines.push("---", "title: 记忆", `updated: ${fmtDate(now)}`, `entries: ${entries.length}`, `due: ${due.length}`, "tags:", "  - ai-memory", "---", "", "# 记忆", "",
-    "> 由 KU Agent 自动维护。每轮对话更新一次，并按遗忘曲线安排复习：",
-    "> 间隔依次为 1 / 2 / 4 / 7 / 15 / 30 / 60 / 120 / 240 天。正文可以随意修改，",
-    "> 末尾 `memory:data` 注释是排期数据，改动会丢失复习进度。", "");
-  lines.push(due.length ? `## 今日待复习（${due.length}）` : "## 今日待复习");
-  if (!due.length) lines.push("今天没有到期的记忆。");
-  else for (const e of due) {
-    const overdue = Math.floor((now - e.nextReview) / DAY_MS);
-    const when = overdue > 0 ? `已过期 ${overdue} 天` : "今天到期";
-    lines.push(`- [[#${e.title}]] · ${when} · 复习 ${e.reviews} 次`);
-  }
-  lines.push("", "## 全部记忆");
-  if (!entries.length) lines.push("还没有记忆。发起一次对话后，这里会自动出现第一条。");
-  const sorted = entries.slice().sort((a, b) => a.nextReview - b.nextReview);
-  for (const e of sorted) {
-    const heading = e.title.replace(/\n/g, " ").replace(/^#+\s*/, "");
-    const days = Math.round((e.nextReview - now) / DAY_MS);
-    const when = days > 0 ? `${days} 天后` : days === 0 ? "今天" : `已过期 ${-days} 天`;
-    lines.push(`### ${heading}`, `- 会话 \`${e.session}\` · ${e.turns} 轮 · ${e.agent} · ${e.model}`,
-      `- 创建 ${fmtStamp(e.created)} · 下次复习 ${when}（${fmtDate(e.nextReview)}）· 复习 ${e.reviews} 次 · 记忆强度 ${Math.round(retention(e, now) * 100)}%`, "- 要点：");
-    for (const p of e.points) { lines.push(`    - **问**：${p.q}`); if (p.a) lines.push(`      **答**：${p.a}`); }
+function renderMemoryFile(entries, now, facts = []) {
+  const lines = ["---", "title: 记忆", "schemaVersion: 2", `updated: ${fmtDate(now)}`, `sessions: ${entries.length}`, `facts: ${facts.length}`, "tags:", "  - ai-memory", "---", "", "# KU Agent Memory", "", "> Memory 2.0：事实记忆与会话经历分层保存。数据块损坏时插件会停止写入以保护原始内容。", "", "## 长期事实"];
+  const active = facts.filter((f) => f.status === "active").slice().sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.importance - x.importance || y.updated - x.updated);
+  if (!active.length) lines.push("尚无长期事实。");
+  for (const f of active) lines.push(`### ${f.pinned ? "📌 " : ""}${f.content}`, `- ID: \`${f.id}\` · 分类：${f.category} · 重要性：${f.importance}/5 · 置信度：${Math.round(f.confidence * 100)}%`, f.source ? `- 来源：${f.source}` : "- 来源：未注明", "");
+  lines.push("## 会话经历");
+  if (!entries.length) lines.push("尚无会话记录。");
+  for (const e of entries.slice().sort((x, y) => (y.updated || y.created) - (x.updated || x.created))) {
+    lines.push(`### ${String(e.title || "（无标题对话）").replace(/\n/g, " ").replace(/^#+\s*/, "")}`, `- 会话 \`${e.session}\` · ${e.turns} 轮 · ${e.agent} · ${e.model}`, `- 创建 ${fmtStamp(e.created)} · 复习 ${e.reviews} 次 · 记忆强度 ${Math.round(retention(e, now) * 100)}%`);
+    for (const p of e.points) { lines.push(`- **问**：${p.q}`); if (p.a) lines.push(`  **答**：${p.a}`); }
     lines.push("");
   }
-  lines.push("<!-- memory:data", JSON.stringify(entries), "-->");
+  lines.push("<!-- memory:data", JSON.stringify({ schemaVersion: 2, sessions: entries, facts }), "-->");
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
@@ -2229,6 +2273,72 @@ class ConfirmModal extends Modal {
     window.setTimeout(() => ok.focus(), 50);
   }
   onClose() { this.contentEl.empty(); if (this.confirmed && this.onConfirm) this.onConfirm(); else if (!this.confirmed && this.onCancel) this.onCancel(); }
+}
+class MemoryFactEditorModal extends Modal {
+  constructor(app, plugin, fact = null, onSaved = null) { super(app); this.plugin = plugin; this.fact = fact; this.onSaved = onSaved; }
+  onOpen() {
+    const el = this.contentEl; el.addClass("vp-modal"); el.createEl("h3", { text: this.fact ? "编辑长期记忆" : "新增长期记忆" });
+    const field = (label, value, multiline = false) => {
+      el.createEl("label", { text: label });
+      const input = el.createEl(multiline ? "textarea" : "input");
+      input.value = value || ""; input.style.width = "100%"; input.style.marginBottom = "10px";
+      if (multiline) { input.rows = 4; input.style.resize = "vertical"; }
+      return input;
+    };
+    const category = field("分类", this.fact?.category || "general");
+    const content = field("记忆内容", this.fact?.content || "", true);
+    const source = field("来源（可选）", this.fact?.source || "");
+    const importance = field("重要性（1–5）", String(this.fact?.importance || 3));
+    importance.type = "number"; importance.min = "1"; importance.max = "5";
+    const pinRow = el.createDiv(); const pin = pinRow.createEl("input", { type: "checkbox" }); pin.checked = !!this.fact?.pinned;
+    pinRow.createEl("label", { text: "固定在召回排序前面" });
+    const row = el.createDiv({ cls: "vp-modal-buttons" });
+    const cancel = row.createEl("button", { text: "取消" }); cancel.addEventListener("click", () => this.close());
+    const save = row.createEl("button", { text: "保存", cls: "mod-cta" });
+    save.addEventListener("click", async () => {
+      const value = content.value.trim();
+      if (!value) { new Notice("记忆内容不能为空"); content.focus(); return; }
+      save.disabled = true;
+      try {
+        const patch = { category: category.value, content: value, source: source.value, importance: clamp(Number(importance.value) || 3, 1, 5), pinned: pin.checked };
+        if (this.fact) await this.plugin.updateMemoryFact(this.fact.id, patch);
+        else await this.plugin.saveMemoryFact(patch);
+        new Notice("长期记忆已保存"); this.close(); if (this.onSaved) await this.onSaved();
+      } catch (e) { new Notice("保存失败，原记忆未被覆盖"); console.error("[ku-agent] memory editor save failed", e); save.disabled = false; }
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+class MemoryManagerModal extends Modal {
+  constructor(app, plugin) { super(app); this.plugin = plugin; this.filter = ""; }
+  async onOpen() { await this.render(); }
+  async render() {
+    const el = this.contentEl; el.empty(); el.addClass("vp-modal"); el.createEl("h3", { text: "长期记忆管理" });
+    const search = el.createEl("input", { type: "search", placeholder: "搜索记忆内容或分类…" }); search.value = this.filter; search.style.width = "100%";
+    const list = el.createDiv(); const footer = el.createDiv({ cls: "vp-modal-buttons" });
+    const add = footer.createEl("button", { text: "新增记忆", cls: "mod-cta" }); add.addEventListener("click", () => new MemoryFactEditorModal(this.app, this.plugin, null, () => this.render()).open());
+    const refresh = async () => {
+      this.filter = search.value;
+      list.empty();
+      try {
+        const data = await this.plugin.readMemoryData();
+        const q = this.filter.toLowerCase();
+        const facts = data.facts.filter((f) => f.status === "active" && (!q || (f.content + " " + f.category + " " + f.tags.join(" ")).toLowerCase().includes(q))).sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.importance-a.importance || b.updated-a.updated);
+        if (!facts.length) { list.createEl("p", { text: "没有匹配的长期记忆。" }); return; }
+        for (const fact of facts) {
+          const card = list.createDiv({ cls: "vp-memory-item" }); card.style.borderBottom = "1px solid var(--background-modifier-border)"; card.style.padding = "10px 0";
+          card.createEl("div", { text: (fact.pinned ? "📌 " : "") + fact.content, cls: "vp-memory-content" });
+          card.createEl("small", { text: fact.category + " · 重要性 " + fact.importance + "/5 · " + fact.id });
+          const actions = card.createDiv({ cls: "vp-modal-buttons" });
+          const edit = actions.createEl("button", { text: "编辑" }); edit.addEventListener("click", () => new MemoryFactEditorModal(this.app, this.plugin, fact, () => this.render()).open());
+          const del = actions.createEl("button", { text: "删除", cls: "mod-warning" }); del.addEventListener("click", () => new ConfirmModal(this.app, "删除这条长期记忆？", [fact.content, "删除采用同步墓碑方式，避免旧设备副本将其重新带回。"], "确认删除", "取消", async () => { await this.plugin.forgetMemoryFact(fact.id); await this.render(); }, true).open());
+        }
+      } catch (e) { list.createEl("p", { text: "读取记忆失败，文件保持不变。" }); console.error("[ku-agent] memory manager read failed", e); }
+    };
+    search.addEventListener("input", () => refresh());
+    await refresh();
+  }
+  onClose() { this.contentEl.empty(); }
 }
 class RenameModal extends Modal {
   constructor(app, t, initial, onDone) { super(app); this.t = t; this.initial = initial; this.onDone = onDone; this.value = null; }
@@ -2588,6 +2698,18 @@ class ChatView extends ItemView {
       }
       if (discussionMode && (WRITE_TOOL_NAMES.has(name) || ((tools.find((t) => t.name === name) || {}).x_write))) return { ok: false, content: "BLOCKED: discussion mode is read-only; no vault changes are permitted." };
       if (name === WEB_SEARCH_TOOL_NAME) return searchExecutor(name, args);
+      if (name === "remember_fact") {
+        try { const a = JSON.parse(args || "{}"); const f = await this.plugin.saveMemoryFact(a); return { ok: true, content: "Saved memory " + f.id + ": " + f.content }; }
+        catch (e) { return { ok: false, content: "Memory save failed: " + (e.message || e) }; }
+      }
+      if (name === "search_memory") {
+        try { const a = JSON.parse(args || "{}"); const facts = await this.plugin.findMemoryFacts(String(a.query || ""), Math.min(10, Math.max(1, Number(a.limit) || 5))); return { ok: true, content: facts.length ? facts.map((f) => "[" + f.id + "] (" + f.category + ") " + f.content).join("\n") : "No matching durable memories found." }; }
+        catch (e) { return { ok: false, content: "Memory search failed: " + (e.message || e) }; }
+      }
+      if (name === "forget_memory") {
+        try { const a = JSON.parse(args || "{}"); const ok = await this.plugin.forgetMemoryFact(String(a.id || "")); return { ok, content: ok ? "Memory deleted." : "Memory ID not found." }; }
+        catch (e) { return { ok: false, content: "Memory deletion failed: " + (e.message || e) }; }
+      }
       if (name === "semantic_search") {
         try {
           const a = JSON.parse(args || "{}");
@@ -3345,8 +3467,8 @@ class AgentView extends ItemView {
     const lang = this.lang;
     let base = profile.systemPrompt.trim();
     if (!base) base = lang === "zh"
-      ? "你是 kuku，Obsidian 库（vault）内的智能体助手，可以借助工具读写和检索用户的笔记。规则：\n- 涉及笔记内容时优先使用工具（search_notes/read_note/list_notes）获取真实内容，不要凭空编造笔记内容。\n- 编辑笔记用 edit_note，old_string 必须与原文完全一致且唯一；新建用 create_note；追加用 append_note。\n- 所有路径均为 vault 相对路径。新建笔记默认使用 Markdown，适当使用标题、列表和 [[wikilink]]。\n- 涉及库内知识、历史笔记或项目背景时，优先调用 semantic_search，按需补充 read_note；只引用相关片段，避免读取整库。\n- 用用户的语言回复；工具执行结果不要原样粘贴，提炼后再讲。"
-      : "You are kuku, an agent inside an Obsidian vault. Use the provided tools to search, read, create and edit the user's notes.\n- Always ground claims about notes in tool results; never invent note contents.\n- Use edit_note with an exact, unique old_string; create_note for new files; append_note to add text.\n- All paths are vault-relative. New notes are Markdown with sensible headings and [[wikilinks]].\n- For vault knowledge, prior notes or project context, call semantic_search first and read only what is needed. Never dump the whole vault into context.\n- Reply in the user's language; summarize tool output instead of pasting it raw.";
+      ? "你是 kuku，Obsidian 库（vault）内的智能体助手，可以借助工具读写和检索用户的笔记。规则：\n- 涉及笔记内容时优先使用工具（search_notes/read_note/list_notes）获取真实内容，不要凭空编造笔记内容。\n- 编辑笔记用 edit_note，old_string 必须与原文完全一致且唯一；新建用 create_note；追加用 append_note。\n- 所有路径均为 vault 相对路径。新建笔记默认使用 Markdown，适当使用标题、列表和 [[wikilink]]。\n- 涉及库内知识、历史笔记或项目背景时，优先调用 semantic_search，按需补充 read_note；只引用相关片段，避免读取整库。\n- 用用户的语言回复；工具执行结果不要原样粘贴，提炼后再讲。\n- 对用户明确表达且可能长期有用的偏好、目标、项目决策或稳定背景，可调用 remember_fact 保存；不要保存临时状态、猜测或敏感个人信息。保存前去重，存在冲突时先向用户确认。\n- 涉及既有偏好、长期项目或过去决策时，先用 search_memory 检索；用户要求删除时，先检索并确认具体记忆 ID，再调用 forget_memory。"
+      : "You are kuku, an agent inside an Obsidian vault. Use the provided tools to search, read, create and edit the user's notes.\n- Always ground claims about notes in tool results; never invent note contents.\n- Use edit_note with an exact, unique old_string; create_note for new files; append_note to add text.\n- All paths are vault-relative. New notes are Markdown with sensible headings and [[wikilinks]].\n- For vault knowledge, prior notes or project context, call semantic_search first and read only what is needed. Never dump the whole vault into context.\n- Reply in the user's language; summarize tool output instead of pasting it raw.\n- Save clearly stated durable preferences, goals and project decisions with remember_fact; never store guesses, transient details or sensitive personal data. Deduplicate and ask before saving conflicts.\n- Search prior preferences and project decisions with search_memory. Before deletion, identify the exact memory and confirm with the user.";
     let rulesBlock = "";
     const rules = await this.plugin.readAgentRules();
     if (rules) {
@@ -3365,6 +3487,13 @@ class AgentView extends ItemView {
     const search = resolveSearch(this.plugin.searchSettings());
     if (search.tool) ctx.push(lang === "zh" ? `联网搜索：需要最新信息或库外知识时，先调用 web_search 工具，再基于检索结果回答，并给出用到的来源链接。今天是 ${date}。` : `Web search: for current information or anything outside the vault, call the web_search tool first, then answer from the results and cite the source links. Today is ${date}.`);
     else if (search.native) ctx.push(lang === "zh" ? "联网搜索：当前服务商已内置联网，可以直接回答需要实时信息的问题。" : "Web search: native search is enabled for this provider, so you can answer live questions directly.");
+    const latestUser = [...this.messages].reverse().find((m) => m.role === "user");
+    if (latestUser && this.plugin.settings.memoryNotes) {
+      try {
+        const facts = await this.plugin.findMemoryFacts(latestUser.content, 6);
+        if (facts.length) ctx.push((lang === "zh" ? "## 相关长期记忆（供当前回答参考）" : "## Relevant durable memories") + "\n" + facts.map((f) => "- [" + f.category + "] " + f.content).join("\n"));
+      } catch (e) { console.warn("[ku-agent] memory recall skipped:", e); }
+    }
     return base + rulesBlock + "\n\n" + ctx.join("\n");
   }
   async send() {
@@ -3415,6 +3544,18 @@ class AgentView extends ItemView {
         } catch (e) { return { ok: false, content: "semantic search failed: " + (e.message || e) }; }
       }
       if (name === WEB_SEARCH_TOOL_NAME) return searchExecutor(name, args);
+      if (name === "remember_fact") {
+        try { const a = JSON.parse(args || "{}"); const fact = await this.plugin.saveMemoryFact(a); return { ok: true, content: "Saved memory " + fact.id + ": " + fact.content }; }
+        catch (e) { return { ok: false, content: "Memory save failed: " + (e.message || e) }; }
+      }
+      if (name === "search_memory") {
+        try { const a = JSON.parse(args || "{}"); const facts = await this.plugin.findMemoryFacts(String(a.query || ""), Math.min(10, Math.max(1, Number(a.limit) || 5))); return { ok: true, content: facts.length ? facts.map((fact) => "[" + fact.id + "] (" + fact.category + ") " + fact.content).join("\\n") : "No matching durable memories found." }; }
+        catch (e) { return { ok: false, content: "Memory search failed: " + (e.message || e) }; }
+      }
+      if (name === "forget_memory") {
+        try { const a = JSON.parse(args || "{}"); const ok = await this.plugin.forgetMemoryFact(String(a.id || "")); return { ok, content: ok ? "Memory deleted." : "Memory ID not found." }; }
+        catch (e) { return { ok: false, content: "Memory deletion failed: " + (e.message || e) }; }
+      }
       return vaultExecutor.execute(name, args);
     } };
     const maxTokens = await this.plugin.effectiveMaxTokens(profile);
@@ -3847,7 +3988,7 @@ class KuAgentSettingTab extends PluginSettingTab {
 
 // ============================ 主插件 ============================
 const XI_DEFAULTS = {
-  language: "auto", baseUrl: "https://token.nau.edu.cn/v1", apiKey: "", chatModel: "qwen3.8-27b", embeddingModel: "qwen3-embedding-8b", embeddingBaseUrl: "", embeddingApiKey: "",
+  language: "auto", baseUrl: "https://api.deepseek.com", apiKey: "", chatModel: "deepseek-flash", embeddingModel: "qwen3-embedding-8b", embeddingBaseUrl: "", embeddingApiKey: "",
   maxInputTokens: 32000, maxOutputTokens: 8192, topK: 8, temperature: 0.3, thinkingBudget: 2048,
   excludeFolders: [".trash", ".smart-env", ".git"], autoOrganizeFolders: [], similarityThreshold: 0.55, contextBudgetTokens: 3500, autoOpenSidebar: false,
   embedBatchSize: 16, embedQueryPrefix: "",
@@ -3901,7 +4042,9 @@ function sanitizeSettings(raw) {
   s.history = Array.isArray(raw.history) ? raw.history.slice(-40) : [];
   s.sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
   if (Array.isArray(raw.profiles) && raw.profiles.length) {
-    s.profiles = raw.profiles.map((p) => ({ ...PROFILE_DEFAULTS, ...p, autoApprove: bool(p.autoApprove, true) }));
+    const validProfiles = raw.profiles.filter((p) => p && typeof p === "object" && !Array.isArray(p));
+    if (!validProfiles.length) return s;
+    s.profiles = validProfiles.map((p) => ({ ...PROFILE_DEFAULTS, ...p, autoApprove: bool(p.autoApprove, false) }));
     reconcileProviderIds(s.profiles); migrateStarterAgent(s.profiles);
     s.activeProfileId = s.profiles.some((p) => p.id === raw.activeProfileId) ? raw.activeProfileId : s.profiles[0].id;
     s.defaultProfileId = s.profiles.some((p) => p.id === raw.defaultProfileId) ? raw.defaultProfileId : s.activeProfileId;
@@ -4033,6 +4176,7 @@ class KuAgentPlugin extends Plugin {
     this.addCommand({ id: "open-agent", name: this.t("va.openAgentCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "switch-agent", name: this.t("va.switchAgentCmd"), callback: () => this.openAgentSwitcher() });
     this.addCommand({ id: "open-memory", name: this.t("va.openMemoryCmd"), callback: () => this.openMemoryNote() });
+    this.addCommand({ id: "manage-memory", name: "管理长期记忆", callback: () => new MemoryManagerModal(this.app, this).open() });
     this.addCommand({ id: "review-memory", name: this.t("va.reviewMemoryCmd"), callback: () => this.openMemoryReview() });
     this.addCommand({ id: "open-pilot", name: this.t("pilot.openCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "undo-agent-write", name: this.t("chat.undoLast"), callback: async () => { const r = await this.undoLastAgentWrite(); new Notice(r ? this.t("chat.undone", { path: r.path }) : this.t("chat.nothingToUndo")); } });
@@ -4309,31 +4453,74 @@ class KuAgentPlugin extends Plugin {
   }
 
   // ---- memory ----
-  async readMemoryEntries() { try { const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath); if (f instanceof TFile) return parseMemoryFile(await this.app.vault.cachedRead(f)); } catch (_) { /* ignore */ } return []; }
-  async writeMemoryFile(entries, now) {
+  async readMemoryData() {
+    const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath);
+    if (!(f instanceof TFile)) return { schemaVersion: 2, sessions: [], facts: [], exists: false };
+    return { ...parseMemoryData(await this.app.vault.cachedRead(f)), exists: true };
+  }
+  async readMemoryEntries() { return (await this.readMemoryData()).sessions; }
+  async writeMemoryFile(entries, now, facts) {
     try {
       const folder = this.memoryFolder, file = this.memoryFilePath;
+      const current = await this.readMemoryData();
+      const nextSessions = mergeMemorySessions(current.sessions, normalizeMemorySessions(entries));
+      const incomingFacts = facts === undefined ? current.facts : normalizeMemoryFacts(facts);
+      const nextFacts = mergeMemoryFacts(current.facts, incomingFacts);
       if (!this.app.vault.getAbstractFileByPath(folder)) { try { await this.app.vault.createFolder(folder); } catch (_) { /* exists */ } }
-      const content = renderMemoryFile(entries, now);
+      const content = renderMemoryFile(nextSessions, now, nextFacts);
       const f = this.app.vault.getAbstractFileByPath(file);
       if (f instanceof TFile) {
-        let cur = ""; try { cur = await this.app.vault.cachedRead(f); } catch (_) { /* ignore */ }
+        const cur = await this.app.vault.cachedRead(f);
         if (cur === content) return;
         await this.app.vault.modify(f, content);
       } else await this.app.vault.create(file, content);
     } catch (e) {
-      if (!this.memoryWarned) { this.memoryWarned = true; new Notice(this.t("va.memoryFailed", { file: this.memoryFilePath })); console.error("[ku-agent] could not write the memory note", e); }
+      if (!this.memoryWarned) { this.memoryWarned = true; new Notice(this.t("va.memoryFailed", { file: this.memoryFilePath })); console.error("[ku-agent] memory write blocked; original data preserved", e); }
+      throw e;
     }
+  }
+  async saveMemoryFact(input) {
+    const data = await this.readMemoryData();
+    const fact = upsertMemoryFact(data.facts, input);
+    await this.writeMemoryFile(data.sessions, Date.now(), data.facts);
+    return fact;
+  }
+  async findMemoryFacts(query, limit = 5) {
+    const data = await this.readMemoryData();
+    // Retrieval is read-only: avoid rewriting the shared OneDrive note on every prompt.
+    return searchMemoryFacts(data.facts, query, limit);
+  }
+  async updateMemoryFact(id, patch) {
+    const data = await this.readMemoryData();
+    const fact = data.facts.find((f) => f.id === id && f.status === "active");
+    if (!fact) return false;
+    if (typeof patch.content === "string") fact.content = clip(patch.content.trim(), 500);
+    if (typeof patch.category === "string") fact.category = clip(patch.category.trim() || "general", 32);
+    if (typeof patch.source === "string") fact.source = clip(patch.source.trim(), 240);
+    if (typeof patch.importance === "number") fact.importance = clamp(patch.importance, 1, 5);
+    if (typeof patch.pinned === "boolean") fact.pinned = patch.pinned;
+    fact.updated = Date.now();
+    await this.writeMemoryFile(data.sessions, fact.updated, data.facts);
+    return fact;
+  }
+  async forgetMemoryFact(id) {
+    const data = await this.readMemoryData();
+    const fact = data.facts.find((f) => f.id === id && f.status !== "deleted");
+    if (!fact) return false;
+    fact.status = "deleted";
+    fact.updated = Date.now();
+    await this.writeMemoryFile(data.sessions, fact.updated, data.facts);
+    return true;
   }
   async saveMemoryNote() {
     if (!this.settings.memoryNotes || !this.settings.sessionId) return;
     const events = (await this.readHistoryEvents()).filter((e) => e.session === this.settings.sessionId);
     if (!events.some((e) => e.type === "user") || !events.some((e) => e.type === "assistant")) return;
-    const now = Date.now();
-    const entries = await this.readMemoryEntries();
-    const meta = { agent: this.profile.name, model: this.profile.model };
-    const merged = mergeSession(entries, events, now, meta);
-    await this.writeMemoryFile(merged, now);
+    try {
+      const now = Date.now(), data = await this.readMemoryData();
+      const meta = { agent: this.profile.name, model: this.profile.model };
+      await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts);
+    } catch (e) { console.error("[ku-agent] session memory update skipped; source data preserved", e); }
   }
   async openMemoryNote() {
     const file = this.memoryFilePath;

@@ -12,7 +12,7 @@
 
 </div>
 
-> KU Agent turns your vault into an AI workspace: **citation-backed RAG chat**, a **22-tool agent** that edits notes *with an undo stack*, a **decompose → confirm → execute** task orchestrator, and a **local-first** hybrid index — on top of any OpenAI-/Anthropic-compatible provider you already use.
+> KU Agent turns your vault into an AI workspace: **citation-backed RAG chat**, a **tool-using agent** that edits notes *with an undo stack*, a **decompose → confirm → execute** task orchestrator, and a **local-first** hybrid index — on top of any OpenAI-/Anthropic-compatible provider you already use.
 
 ---
 
@@ -26,7 +26,7 @@
 | 🧩 | **Task orchestrator** — big requests become a step list you approve before execution. | 拆解 → 确认 → 执行 |
 | 🔎 | **Hybrid index** — keyword + vector retrieval; content-hash chunk IDs mean edits only re-embed changed sections. | 增量向量索引 |
 | 🔌 | **Provider-agnostic** — DeepSeek, Qwen, GLM, Kimi, OpenRouter, or a fully local gateway. No lock-in, no bundled keys. | 任意兼容端点 |
-| 🧠 | **Memory & context care** — cross-session memory notes, CJK-aware token estimation, rolling summaries for long chats. | 长对话自动压缩 |
+| 🧠 | **Memory 2.0** — schema-v2 durable facts + episodic sessions, explicit remember/search/forget tools, relevant fact recall in agent context, fail-closed legacy migration. | 事实记忆 · 跨会话召回 · 安全迁移 |
 | 🌏 | **Bilingual UI** & **mobile-ready** — interface in 中文/English, no native deps, works on phones. | 中英双语 · 双端可用 |
 
 ## 🚀 Quick start
@@ -67,7 +67,7 @@ Any endpoint speaking the OpenAI or Anthropic wire protocol works. Common starti
 | Ollama (local) | `http://localhost:11434/v1` | model list auto-discovered |
 | LM Studio (local) | `http://localhost:1234/v1` | |
 
-Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto` / `fast` / `balanced` / `deep`), optional auto-approve for writes.
+Per-profile settings: max output tokens, tool iterations, reasoning tier (`auto` / `fast` / `balanced` / `deep`), write auto-approval is off by default.
 
 ## 🔒 Privacy
 
