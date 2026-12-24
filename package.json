@@ -1,6 +1,6 @@
 {
   "name": "ku-agent",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "KU Agent — vault chat, retrieval and agent workspace for Obsidian",
   "main": "main.js",
   "scripts": {

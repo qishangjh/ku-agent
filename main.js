@@ -376,6 +376,12 @@ const STRINGS = {
     "va.memoryReviewTitle": "今天有 {n} 条记忆到期，还记得它们吗？", "va.memoryRecalled": "记得", "va.memoryForgotten": "忘了",
     "va.memoryReviewed": "已更新 {n} 条记忆，还有 {left} 条待复习。", "va.memoryNothingDue": "今天没有到期的记忆。",
     "va.memoryDueToday": "今天有 {n} 条记忆待复习：命令面板「复习今日记忆」。",
+    "va.memorySaved": "已沉淀 {n} 条结论到 {folder}/", "va.memoryNothingExtracted": "本轮没有值得沉淀的结论。",
+    "va.memoryLayout": "记忆布局", "va.memoryLayoutDesc": "按类型分文件：偏好/事实/经验/目标写进 02-Memory 对应子目录，决定写进 03-Wiki/Decisions，一条结论一行，删掉那一行就是遗忘（落点见 00-System/okf_schema.yaml 与 Standards/DATA-DICTIONARY.md）。旧版布局：单个 记忆.md，含完整问答与数据块。",
+    "va.memoryLayoutByType": "按类型分文件（只存结论）", "va.memoryLayoutSingle": "旧版（单文件 + 问答原文）",
+    "va.memoryExtract": "回合结束后自动沉淀结论", "va.memoryExtractDesc": "每轮对话后额外发一次小请求，只抽取 0-3 条可复用结论（偏好 / 决定 / 经验 / 目标 / 长期事实）。不抽临时细节，不抽任何密钥。关闭后只在显式调用 remember_fact 时写入。",
+    "va.migrateMemory": "把旧记忆文件按类型拆分", "va.migrateMemoryDesc": "一次性：把旧 记忆.md 里的长期事实与会话里的偏好类结论迁进分类型文件。原始文件不会被删改。",
+    "va.migrateDone": "已迁移 {n} 条结论 → {files}", "va.migrateNothing": "没有需要迁移的旧记忆。",
     "va.copyMessage": "复制这条消息", "va.copied": "已复制", "va.copyFailed": "复制失败",
     "va.defaultAgentName": "deepseek", "va.newAgentName": "新 Agent",
     "va.duplicateAgent": "复制", "va.deleteAgent": "删除", "va.renameAgent": "重命名", "va.agentName": "Agent 名称",
@@ -558,6 +564,12 @@ const STRINGS = {
     "va.memoryReviewTitle": "{n} memories are due today — do you still remember them?", "va.memoryRecalled": "Remembered", "va.memoryForgotten": "Forgot",
     "va.memoryReviewed": "Updated {n} memories, {left} still due.", "va.memoryNothingDue": "Nothing is due for review today.",
     "va.memoryDueToday": '{n} memories are due today — run "Review due memory" from the command palette.',
+    "va.memorySaved": "Saved {n} conclusion(s) to {folder}/", "va.memoryNothingExtracted": "Nothing worth keeping from this turn.",
+    "va.memoryLayout": "Memory layout", "va.memoryLayoutDesc": "By type: preference/fact/experience/goal notes land in the matching 02-Memory subfolder, decisions in 03-Wiki/Decisions — one conclusion per line, delete the line to forget (see 00-System/okf_schema.yaml and Standards/DATA-DICTIONARY.md). Legacy: a single 记忆.md holding full Q&A plus the data block.",
+    "va.memoryLayoutByType": "One file per type (conclusions only)", "va.memoryLayoutSingle": "Legacy (single file + transcript)",
+    "va.memoryExtract": "Distill conclusions after each turn", "va.memoryExtractDesc": "After every turn, one small extra request extracts 0-3 reusable conclusions (preference / decision / experience / goal / durable fact). No transient details, never any credential. When off, notes are written only via remember_fact.",
+    "va.migrateMemory": "Split legacy memory note by type", "va.migrateMemoryDesc": "One-off: copy durable facts and preference-like conclusions from the legacy 记忆.md into the per-type files. The original note is never modified or deleted.",
+    "va.migrateDone": "Migrated {n} conclusion(s) → {files}", "va.migrateNothing": "Nothing to migrate.",
     "va.copyMessage": "Copy this message", "va.copied": "Copied", "va.copyFailed": "Copy failed",
     "va.defaultAgentName": "deepseek", "va.newAgentName": "New agent",
     "va.duplicateAgent": "Duplicate", "va.deleteAgent": "Delete", "va.renameAgent": "Rename", "va.agentName": "Agent name",
@@ -1188,14 +1200,21 @@ class Indexer {
       await adapter.write(this.cachePath, JSON.stringify(payload));
     } catch (e) { console.error("[ku-agent] cache persist failed", e); }
   }
-  listMarkdownFiles() {
-    const cfg = this.cfg();
-    const configDir = this.app.vault.configDir;
-    const memPath = this.plugin.memoryFilePath;
-    return this.app.vault.getMarkdownFiles()
-      .filter((f) => f.path !== memPath && !isExcludedPath(f.path, cfg.excludeFolders, configDir))
-      .map((f) => ({ path: f.path, mtime: f.stat.mtime }));
-  }
+    listMarkdownFiles() {
+      const cfg = this.cfg();
+      const configDir = this.app.vault.configDir;
+      const memPath = this.plugin.memoryFilePath;
+      // by-type 布局下，分类型记忆就是普通笔记：允许被检索（用户要的就是「我的偏好是什么」能查到）。
+      // 旧版单文件布局仍排除，避免整份问答原文灌进向量索引造成滚雪球。
+      if (this.plugin.memoryLayout === "by-type") {
+        return this.app.vault.getMarkdownFiles()
+          .filter((f) => !isExcludedPath(f.path, cfg.excludeFolders, configDir))
+          .map((f) => ({ path: f.path, mtime: f.stat.mtime }));
+      }
+      return this.app.vault.getMarkdownFiles()
+        .filter((f) => f.path !== memPath && !isExcludedPath(f.path, cfg.excludeFolders, configDir))
+        .map((f) => ({ path: f.path, mtime: f.stat.mtime }));
+    }
   async syncAll(progress, opts = {}) {
     const cfg = this.cfg();
     const files = this.listMarkdownFiles();
@@ -2054,6 +2073,21 @@ function sessionCursor(events, id) {
 
 // ============================ memory ============================
 const MEMORY_FOLDER = "KU Agent";
+// 记忆落点登记表（对齐 00-System/okf_schema.yaml v2.0 + Standards/DATA-DICTIONARY.md §3/§4）。
+// 规则仍是「一类记忆 = 一个文件」，只是每类落在该类型被登记的目录里，frontmatter 用 OKF v0.3 字段。
+// 用户在设置里自填 memoryFolder 时改走 `<自定义目录>/<类型>.md`（见 memoryFileForType）。
+const MEMORY_TYPE_FOLDER = "";            // 空 = 用标准目录；非空 = 用户自定义的统一目录
+const MEMORY_TYPE_NAMES = ["偏好", "事实", "决定", "经验", "目标"];
+const MEMORY_TARGETS = {
+  偏好: { dir: "02-Memory/Preferences", file: "自动沉淀.md", type: "Preference", category: "preference", uid: "ku-agent-memory-preferences", desc: "ku-agent 从对话里沉淀的稳定偏好；一条结论一行，可就地编辑或删除。" },
+  事实: { dir: "02-Memory/Long-Term", file: "自动沉淀.md", type: "Memory", category: "fact", uid: "ku-agent-memory-facts", desc: "ku-agent 沉淀的长期事实与环境结论；一条一行，删掉即遗忘。" },
+  决定: { dir: "03-Wiki/Decisions", file: "自动沉淀.md", type: "Decision", category: "decision", uid: "ku-agent-memory-decisions", desc: "已作出的决定及其依据，由 ku-agent 从对话中沉淀。" },
+  经验: { dir: "02-Memory/Episodic", file: "自动沉淀.md", type: "Memory", category: "experience", uid: "ku-agent-memory-experience", desc: "经历过的事实与教训（可复用的经验结论）。" },
+  目标: { dir: "02-Memory/Long-Term", file: "目标.md", type: "Memory", category: "goal", uid: "ku-agent-memory-goals", desc: "长期目标与仍在追踪的意图。" },
+};
+const MEMORY_INDEX_PATH = "02-Memory/_索引.md";
+const MEMORY_STD_ROOT = "02-Memory";        // 索引与旧版兼容位使用的默认记忆根
+const MEMORY_ACTOR = "tool:ku-agent";
 const REVIEW_LADDER_DAYS = [1, 2, 4, 7, 15, 30, 60, 120, 240];
 const DAY_MS = 86400000, DECAY = -Math.log(0.9);
 const intervalDays = (reviews) => REVIEW_LADDER_DAYS[clamp(Math.floor(reviews), 0, 8)];
@@ -2185,6 +2219,266 @@ function renderMemoryFile(entries, now, facts = []) {
   }
   lines.push("<!-- memory:data", JSON.stringify({ schemaVersion: 2, sessions: entries, facts }), "-->");
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+}
+
+// ============================ memory 2.1: 按类型分文件，只存结论 ============================
+const MEMORY_TYPES = ["偏好", "事实", "决定", "经验", "目标"];
+const MEMORY_TYPE_ALIASES = {
+  偏好: "偏好", preference: "偏好", workflow_preference: "偏好", writing_preference: "偏好", 规则: "偏好",
+  事实: "事实", fact: "事实", environment: "事实", project_background: "事实",
+  决定: "决定", decision: "决定", project: "决定", 裁定: "决定", 决策: "决定",
+  经验: "经验", experience: "经验", lesson: "经验", incident: "经验",
+  目标: "目标", goal: "目标", long_term_goal: "目标",
+  // 与外部记忆网关（D:\AI-Memory\gateway）的 9 个逻辑类型对齐，避免同一概念被拆到不同文件。
+  // 必须写在同一个字面量里：测试是从源码抠顶层声明进沙箱执行的，额外的 Object.assign 语句不会被执行。
+  mental_model: "经验", methodology: "经验", pattern: "经验", observation: "事实",
+  technical_knowledge: "事实", knowledge: "事实", qa: "事实", tool: "事实", concept: "事实",
+  raw_document: "事实", 规律: "经验", 洞察: "经验", 方法论: "经验", 教训: "经验",
+  观察: "事实", 知识: "事实", 技术: "事实", 长期目标: "目标", 待办: "目标",
+};
+const SECRET_MEMORY_RE = /api[_ -]?key|access[_ -]?token|secret|pass(?:word|phrase)|credential|凭据|口令|密码|私钥|\btoken\b|\b(sk|ghp|github_pat|xox[bapr]-|tvly-|pk\.live|Bearer\s)[A-Za-z0-9_\-]{8,}/i;
+function memoryTypeOf(value) { const k = String(value ?? "").trim(); return MEMORY_TYPE_ALIASES[k] || MEMORY_TYPE_ALIASES[k.toLowerCase()] || "事实"; }
+function memoryTarget(type) { return MEMORY_TARGETS[memoryTypeOf(type)] || MEMORY_TARGETS["事实"]; }
+// folder 为空 → 用 okf_schema.yaml 登记的标准目录；非空 → 用户指定的统一目录，一类一个文件
+function memoryFileForType(folder, type) {
+  const t = memoryTypeOf(type), tgt = memoryTarget(t);
+  const root = String(folder ?? "").trim().replace(/\/+$/, "");
+  return root ? `${root}/${t}.md` : `${tgt.dir}/${tgt.file}`;
+}
+function rfc3339(ms) {
+  const d = new Date(ms), p = (n) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset(), sign = off >= 0 ? "+" : "-", a = Math.abs(off);
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${sign}${p(Math.floor(a / 60))}:${p(a % 60)}`;
+}
+// 兼容旧版自由分类：旧 记忆.md 里的 category 落进 标签，不丢失信息
+function memoryEntryTags(fact) {
+  // 用户自己打的标签原样保留；类型标签由文件归类决定，恒定放在最前，便于 Dataview / 搜索按 记忆/<类型> 过滤。
+  const base = (Array.isArray(fact.tags) ? fact.tags : [])
+    .filter((x) => typeof x === "string" && x && !x.startsWith("旧分类:") && !x.startsWith("记忆/"));
+  base.unshift(`记忆/${memoryTypeOf(fact.category)}`);
+  return [...new Set(base)].slice(0, 12);
+}
+function renderMemoryNote(facts, type, now = Date.now()) {
+  const t = memoryTypeOf(type);
+  const tgt = memoryTarget(t);
+  const lines = ["---",
+    `type: ${tgt.type}`,
+    `title: 自动沉淀 · ${t}`,
+    `description: ${tgt.desc}`,
+    "tags:",
+    "  - ai-memory",
+    "  - ku-agent",
+    `  - 记忆/${t}`,
+    "sources:",
+    `  - resource: '${MEMORY_ACTOR}'`,
+    "    title: KU Agent 对话自动沉淀",
+    `    created: '${fmtDate(now)}'`,
+    "generated:",
+    `  by: '${MEMORY_ACTOR}'`,
+    `  at: '${rfc3339(now)}'`,
+    "status: draft",
+    "x-personal:",
+    `  uid: ${tgt.uid}`,
+    `  category: ${tgt.category}`,
+    "  scope: global",
+    "  sensitivity: private",
+    "  confidence: 0.8",
+    "  importance: 0.8",
+    `  updated: '${fmtDate(now)}'`,
+    "---", "", `# 自动沉淀 · ${t}`, "",
+    "> 一条结论一行，行尾 HTML 注释是机器字段（`id` 决定能否被更新/删除）。",
+    "> 删掉一行 = 忘掉这条；改这行文字 = 就地修正。请勿手改注释里的 `id`。",
+    "> `status` 由人工维护：机器只写 draft，人工审过再改 stable（见 `AGENTS.md` 第三节）。", ""];
+  const active = (facts || []).filter((f) => f && f.status === "active");
+  if (!active.length) lines.push("（还没有记录。聊天时说一句「记住：……」即可写入，或让 AI 在每轮对话后自动沉淀结论。）", "");
+  for (const f of active) {
+    const meta = [`id=${f.id}`, `created=${fmtDate(f.created || f.updated || now)}`];
+    const reviews = clamp(num(f.reviews, 0), 0, 999);
+    if (reviews) meta.push(`reviews=${reviews}`);
+    if (f.nextReview) meta.push(`due=${fmtDate(f.nextReview)}`);
+    meta.push(`strength=${Math.round(retention({ reviews, lastReviewed: f.lastReviewed || f.updated || f.created, updated: f.updated, created: f.created }, now) * 100)}%`);
+    if (f.pinned) meta.push("pinned=true");
+    if (f.confidence !== undefined) meta.push(`confidence=${Math.round(clamp(num(f.confidence, 0.8), 0, 1) * 100)}%`);
+    if (num(f.lastReviewed, 0)) meta.push(`reviewed=${fmtDate(f.lastReviewed)}`);
+    if (num(f.lastUsedAt, 0)) meta.push(`used=${fmtDate(f.lastUsedAt)}`);
+    if (f.importance !== undefined) meta.push(`importance=${clamp(num(f.importance, 3), 1, 5)}/5`);
+    if (f.source) meta.push(`source=${String(f.source).replace(/-->|--/g, "-")}`);
+    const tg = memoryEntryTags(f);
+    if (tg.length) meta.push(`tags=${tg.join(",")}`);
+    if (f.updated && f.updated !== f.created) meta.push(`updated=${fmtDate(f.updated)}`);
+    lines.push(`- ${clip(f.content, 500)} <!-- ${meta.join(" · ")} -->`, "");
+  }
+  const gone = (facts || []).filter((f) => f && f.status === "deleted");
+  if (gone.length) {
+    lines.push("## 已清除", "");
+    for (const f of gone) lines.push(`- ~~${clip(f.content, 160)}~~ <!-- id=${f.id} · status=deleted -->`, "");
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+}
+const MEMORY_META_RE = /<!--\s*(id=[^>]*?)\s*-->\s*$/;
+function parseMemoryNote(text, type) {
+  const t = memoryTypeOf(type);
+  const body = String(text ?? "").replace(/^\uFEFF/, "");
+  const lines = body.split(/\r?\n/);
+  // 只剥文档开头的 YAML frontmatter；正文里的 --- 分隔线不参与
+  if ((lines[0] || "").trim() === "---") {
+    const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+    if (end > 0) lines.splice(0, end + 1);
+  }
+  const facts = [];
+  const tombstones = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line.startsWith("- ")) continue;
+    const mm = MEMORY_META_RE.exec(line);
+    const meta = {};
+    if (mm) for (const pair of mm[1].split(/\s+·\s+/)) { const eq = pair.indexOf("="); if (eq > 0) meta[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim(); }
+    let content = (mm ? line.slice(0, line.indexOf("<!--")) : line).trim().replace(/^-\s*/, "").trim();
+    const struck = /^~~.+~~$/.test(content);
+    if (struck) content = content.slice(2, -2).trim();
+    if (!content) continue;
+    const id = /^mf_[A-Za-z0-9_]+$/.test(meta.id || "") ? meta.id : memoryFactId();
+    const created = Date.parse(meta.created || "") || Date.parse(meta.updated || "") || Date.now();
+    const updated = Date.parse(meta.updated || "") || created;
+    const item = {
+      id, category: t, content: clip(content, 500), source: String(meta.source || "").slice(0, 240),
+      confidence: clamp((String(meta.confidence || "80%").replace("%", "") || 80) / 100, 0, 1),
+      importance: clamp(num(toInt(meta.importance && String(meta.importance).split("/")[0]), 3), 1, 5),
+      created, updated, lastUsedAt: Date.parse(meta.used || "") || 0,
+      reviews: clamp(num(toInt(meta.reviews), 0), 0, 999),
+      lastReviewed: Date.parse(meta.reviewed || "") || 0,
+      nextReview: meta.due ? (Date.parse(meta.due) || 0) : (Date.now() + DAY_MS),
+      status: struck || meta.status === "deleted" ? "deleted" : "active",
+      pinned: meta.pinned === "true", tags: String(meta.tags || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12),
+    };
+    if (item.status === "deleted") tombstones.push(item); else facts.push(item);
+  }
+  return { facts, tombstones };
+}
+function dedupKey(s) { return String(s || "").toLowerCase().replace(/[\s\p{P}]+/gu, ""); }
+// 行尾注释里的数字字段是字符串，num() 只认 number，这里做一次安全转整数
+function toInt(v) { const n = Number(String(v ?? "").trim()); return Number.isFinite(n) ? Math.round(n) : NaN; }
+function foldMemoryFacts(current, incoming) {
+  // 必须逐条浅拷贝：原实现只 slice() 数组，墓碑/更新时间会写回调用方的对象，
+  // 重试或连续折叠时前一次的结果会污染后一次（测试里表现为第二次找不到活跃条目）。
+  const out = (Array.isArray(current) ? current : []).map((f) => (f && typeof f === "object" ? { ...f } : f));
+  // 匹配候选要在「同类型活跃条目」里选，且包含关系优先于词面重合（见下）
+  let added = 0, updated = 0, secrets = 0, replaced = 0, pending = 0;
+  for (const raw of Array.isArray(incoming) ? incoming : []) {
+    const content = clip(raw && (raw.content || raw.statement || raw.结论 || raw.结论句), 500);
+    if (!content) continue;
+    if (SECRET_MEMORY_RE.test(content)) { secrets++; continue; }
+    const category = memoryTypeOf(raw.type || raw.memory_type || raw.category);
+    const k = dedupKey(content);
+    const same = out.find((f) => f.status === "active" && f.category === category && dedupKey(f.content) === k);
+    if (same) { same.updated = Date.now(); updated++; continue; }
+    const supersedeId = typeof raw.supersedes === "string" && /^mf_[A-Za-z0-9_]+$/.test(raw.supersedes) ? raw.supersedes : "";
+    const target = supersedeId ? out.find((f) => f.id === supersedeId && f.status === "active") : null;
+    if (target) { target.status = "deleted"; target.updated = Date.now(); replaced++; }
+    // 近似重复：模型明确说冲突（或重合度极高）就替换；否则不并列写入，交给记忆管理面板确认
+    if (!supersedeId) {
+      let best = null, bestOv = 0;
+      for (const f of out) {
+        if (!f || f.status !== "active" || f.category !== category) continue;
+        const ov = overlapRatio(f.content, content);
+        if (ov > bestOv) { best = f; bestOv = ov; }
+      }
+      if (best) {
+        // 包含关系比词面重合更可靠：新结论是老结论的超集 → 视为细化，替换；反之是子集 → 跳过不并列
+        const ka = dedupKey(best.content), kb = dedupKey(content);
+        const superset = ka && kb && ka !== kb && kb.includes(ka);
+        const subset = ka && kb && ka !== kb && ka.includes(kb);
+        if (subset) { pending++; continue; }
+        if (superset || bestOv >= 0.55) {
+          if (superset || raw.conflict === true || bestOv >= 0.8) { best.status = "deleted"; best.updated = Date.now(); replaced++; }
+          else { pending++; continue; }
+        }
+      }
+    }
+    out.push({
+      id: memoryFactId(), category, content, source: clip(raw.source || "", 240),
+      confidence: clamp(num(raw.confidence, 0.8), 0, 1), importance: clamp(num(raw.importance, 3), 1, 5),
+      created: Date.now(), updated: Date.now(), lastUsedAt: 0, reviews: 0, lastReviewed: 0, nextReview: Date.now() + DAY_MS,
+      status: "active", pinned: raw.pinned === true,
+      tags: Array.isArray(raw.tags) ? raw.tags.filter((x) => typeof x === "string").slice(0, 12) : [],
+    });
+    added++;
+  }
+  return { facts: out, added, updated, secrets, replaced, pending };
+}
+function overlapRatio(a, b) {
+  const grams = (s) => { const c = (String(s).match(/[\u3400-\u9fff]/g) || []); const set = new Set(); for (let i = 0; i < c.length - 1; i++) set.add(c[i] + c[i + 1]); return set; };
+  const x = grams(a), y = grams(b);
+  if (!x.size || !y.size) return dedupKey(a) === dedupKey(b) ? 1 : 0;
+  let hit = 0; for (const g of y) if (x.has(g)) hit++;
+  return hit / y.size;
+}
+// verified 文件保护：只有「原有行一条不少、只是新增」时才允许重写，否则跳过（机器不越权改人确认过的东西）
+function memoryDiffSmall(cur, next) {
+  const kept = String(cur ?? "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- "));
+  const have = new Set(String(next ?? "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- ")));
+  return kept.every((l) => have.has(l));
+}
+// 人工确认过的文件不能覆写 → 把新增结论追加到文末「## 待合并更新」，由人决定要不要并进去。
+// 返回新文本；没有新行时返回空串（调用方据此跳过写入）。
+function memoryPendingAppend(cur, next) {
+  const c = String(cur ?? "");
+  const marker = "## 待合并更新";
+  const have = new Set(c.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- ")));
+  const haveIds = new Set([...c.matchAll(/id=(mf_[A-Za-z0-9_]+)/g)].map((m) => m[1]));
+  const fresh = String(next ?? "").split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("- ") && !have.has(l))
+    .filter((l) => { const m = /id=(mf_[A-Za-z0-9_]+)/.exec(l); return !m || !haveIds.has(m[1]); });
+  if (!fresh.length) return "";
+  if (!c.includes(marker)) return c.trimEnd() + `\n\n${marker}\n\n> ku-agent 追加于 ${fmtDate(Date.now())}：新沉淀的结论。人工确认后请移回上方列表，不想要的直接删行。\n\n` + fresh.join("\n") + "\n";
+  const at = c.indexOf(marker);
+  const tail = c.slice(at);
+  const seen = new Set(tail.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- ")));
+  const add = fresh.filter((l) => !seen.has(l));
+  if (!add.length) return "";
+  return c.slice(0, at) + tail.replace(/\s*$/, "\n") + add.join("\n") + "\n";
+}
+function dialogueDigest(events, maxChars = 6000) {
+  const turns = (events || []).filter((e) => e && (e.type === "user" || e.type === "assistant") && e.content).sort((a, b) => a.seq - b.seq);
+  const out = [];
+  let size = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const role = turns[i].type === "user" ? "用户" : "助手";
+    const line = `${role}：${clip(turns[i].content, role === "用户" ? 600 : 900)}`;
+    if (size + line.length > maxChars) break;
+    out.unshift(line); size += line.length;
+  }
+  return out.join("\n\n");
+}
+function parseConclusions(text) {
+  const arr = extractJson(String(text || ""), true);
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  for (const x of arr) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) continue;
+    const statement = clip(x.statement || x.content || x.结论 || x.结论句, 160);
+    if (!statement) continue;
+    out.push({
+      statement,
+      type: memoryTypeOf(x.type || x.memory_type || x.category),
+      evidence: clip(x.evidence || x.依据 || x.quote || "", 80),
+      source: clip(x.source || x.来源 || "", 120),
+      confidence: clamp(num(toFloat(x.confidence), 0.8), 0, 1),
+      importance: clamp(num(toInt(x.importance), 3), 1, 5),
+      supersedes: typeof x.supersedes === "string" && /^mf_[A-Za-z0-9_]+$/.test(x.supersedes) ? x.supersedes : "",
+      conflict: x.conflict === true,
+    });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+function toFloat(v) { const n = Number(String(v ?? "").trim()); return Number.isFinite(n) ? n : NaN; }
+function memoryConclusionPrompt(lang, drafts) {
+  const have = (drafts || []).slice(0, 40).map((f) => `- [${f.category}] ${clip(f.content, 80)}`).join("\n");
+  return lang === "zh"
+    ? `你是记忆沉淀器。从下面这轮对话里抽取 0-3 条**值得长期记住的结论**，只输出 JSON 数组，不要解释、不要代码块。\n每条字段：\n  statement: 一句话中文结论，自带主语，离开本轮对话也能读懂（≤160 字）\n  type: 偏好|事实|决定|经验|目标（只能取其一）\n  evidence: 支撑它的原话摘录（≤80 字，必须是被引号包住的原文片段）\n  source: 来源简述（如 "用户 2026-12-24 明确说明"）\n  confidence: 0-1 小数\n  importance: 1-5 整数\n  supersedes: 若否定了下列已有记忆，填那条的 id；否则空字符串\n要求：\n- 不保存临时状态、一次性任务细节、猜测\n- 绝不保存任何密钥 / token / 密码 / 凭据，遇到就跳过\n- 与已有记忆重复就跳过（返回空数组完全可以）\n- 用户随口一提、未确认的偏好一律不存\n已有记忆：\n${have || "（无）"}`
+    : `You are a memory distiller. From the turn below extract 0-3 durable conclusions and output ONLY a JSON array — no prose, no code fence.\nFields: statement (one self-contained sentence, ≤160 chars, readable without this chat), type (one of 偏好|事实|决定|经验|目标, i.e. preference | fact | decision | experience | goal — the file is named with the Chinese label), evidence (short verbatim quote, in the original wording), source (e.g. "user stated 2026-12-24"), confidence (0-1), importance (1-5), supersedes (id of an existing memory this contradicts, else "").\nRules: never store secrets / API keys / tokens / passwords — skip them; skip guesses and one-off task state; skip anything already covered by the list below (returning [] is fine); never store an offhand unconfirmed preference.\nExisting memories:\n${have || "(none)"}`;
 }
 
 // ============================ sessions (xi 聊天会话) ============================
@@ -3479,7 +3773,12 @@ class AgentView extends ItemView {
     const ctx = [];
     ctx.push(lang === "zh" ? `库名：${this.app.vault.getName()}` : `Vault: ${this.app.vault.getName()}`);
     const date = localDateStr();
-    ctx.push(lang === "zh" ? `今天日期：${date}` : `Today: ${date}`);
+      ctx.push(lang === "zh" ? `今天日期：${date}` : `Today: ${date}`);
+      if (this.plugin.memoryLayout === "by-type") {
+        ctx.push(lang === "zh"
+          ? `长期记忆位置：${this.plugin.memoryFolder}/ 下的 偏好.md、事实.md、决定.md、经验.md、目标.md，一条结论一行（行尾 HTML 注释里带 id / 复习状态）。用户可随手编辑，删掉那一行就是遗忘；status: verified 的文件只允许追加「## 待合并更新」。写入用 remember_fact，读取用 search_memory，删除先确认 ID 再 forget_memory。`
+          : `Durable memory lives in ${this.plugin.memoryFolder}/ as 偏好.md, 事实.md, 决定.md, 经验.md, 目标.md — one conclusion per line (trailing HTML comment carries id / review state). The human edits these files directly; deleting a line means forgetting. Files with status: verified accept only an appended "## 待合并更新" section. Use remember_fact to write, search_memory to read, and confirm the id before forget_memory.`);
+      }
     if (profile.autoContext) {
       const af = this.app.workspace.getActiveFile();
       ctx.push(lang === "zh" ? `当前打开的笔记：${af ? af.path : this.st("noActiveNote")}` : `Active note: ${af ? af.path : "(none)"}`);
@@ -3921,7 +4220,25 @@ class KuAgentSettingTab extends PluginSettingTab {
     } else if (this.activeTab === "organize") {
       S().setName(t("settings.autoFolders")).setDesc(t("settings.autoFolders.desc")).addTextArea((ta) => { ta.inputEl.rows = 4; ta.inputEl.addClass("vp-settings-textarea"); ta.setValue(foldersToText(s.autoOrganizeFolders)).onChange((v) => { s.autoOrganizeFolders = foldersFromText(v); saveDeb(); }); });
       S().setName(t("va.memoryNotes")).setDesc(t("va.memoryNotesDesc")).addToggle((tg) => tg.setValue(s.memoryNotes).onChange(async (v) => { s.memoryNotes = v; await save(); }));
-      S().setName(t("settings.memoryFolder")).setDesc(t("settings.memoryFolder.desc", { file: this.plugin.memoryFilePath })).addText((tx) => { tx.setPlaceholder("KU Agent").setValue(s.memoryFolder).onChange(async (v) => { s.memoryFolder = normalizeFolder(v) || "KU Agent"; await save(); }); });
+      S().setName(t("va.memoryLayout")).setDesc(t("va.memoryLayoutDesc")).addDropdown((d) => {
+        d.addOption("by-type", t("va.memoryLayoutByType")).addOption("single", t("va.memoryLayoutSingle"));
+        d.setValue(this.plugin.memoryLayout).onChange(async (v) => {
+          s.memoryLayout = v === "single" ? "single" : "by-type";
+          if (s.memoryLayout === "by-type" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_TYPE_FOLDER;
+          if (s.memoryLayout === "single" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_FOLDER;
+          await save(); this.display();
+        });
+      });
+      if (this.plugin.memoryLayout === "by-type") {
+        S().setName(t("va.memoryExtract")).setDesc(t("va.memoryExtractDesc")).addToggle((tg) => tg.setValue(s.memoryExtract !== false).onChange(async (v) => { s.memoryExtract = v; await save(); }));
+        S().setName(t("va.migrateMemory")).setDesc(t("va.migrateMemoryDesc")).addButton((b) => b.setButtonText(t("va.migrateMemory")).setCta().onClick(async () => {
+          try {
+            const r = await this.plugin.migrateMemoryToTypes();
+            new Notice(r.migrated ? t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : t("va.migrateNothing"));
+          } catch (e) { new Notice(String((e && e.message) || e)); }
+        }));
+      }
+      S().setName(t("settings.memoryFolder")).setDesc(t("settings.memoryFolder.desc", { file: this.plugin.memoryLayout === "by-type" ? (this.plugin.memoryFolder ? `${this.plugin.memoryFolder}/${MEMORY_TYPE_NAMES.join("|")}.md` : MEMORY_TYPE_NAMES.map((t) => memoryFileForType("", t)).join("、")) : this.plugin.memoryFilePath })).addText((tx) => { tx.setPlaceholder(`${MEMORY_STD_ROOT}（留空即按标准目录分文件）`).setValue(s.memoryFolder).onChange(async (v) => { s.memoryFolder = normalizeFolder(v) || (this.plugin.memoryLayout === "by-type" ? MEMORY_TYPE_FOLDER : MEMORY_FOLDER); await save(); }); });
     } else {
       S().setName(t("settings.language")).setDesc(t("settings.language.desc")).addDropdown((d) => {
         d.addOption("auto", t("settings.language.auto")).addOption("zh", t("settings.language.zh")).addOption("en", t("settings.language.en"));
@@ -3995,7 +4312,7 @@ const XI_DEFAULTS = {
 };
 function defaultSettings() {
   const profile = makeProfile("deepseek");
-  return { ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id, history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_FOLDER, agentReasoningEffort: "auto", inboxFolder: "收集箱" };
+  return { ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id, history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_TYPE_FOLDER, memoryLayout: "by-type", memoryExtract: true, agentReasoningEffort: "auto", inboxFolder: "收集箱" };
 }
 function sanitizeSettings(raw) {
   const d = defaultSettings();
@@ -4039,6 +4356,15 @@ function sanitizeSettings(raw) {
   s.autoOpenSidebar = bool(raw.autoOpenSidebar, d.autoOpenSidebar);
   s.memoryNotes = bool(raw.memoryNotes, d.memoryNotes);
   s.memoryFolder = (typeof raw.memoryFolder === "string" && normalizeFolder(raw.memoryFolder)) || d.memoryFolder;
+  // Memory 2.1：默认改成「按类型分文件、只存结论」。
+  // 老用户若显式自定义过文件夹（不是旧默认 "KU Agent"），视为想保持原样 → 落到 single 布局，不动他的路径。
+  const legacyFolder = typeof raw.memoryFolder === "string" ? normalizeFolder(raw.memoryFolder) : "";
+  s.memoryLayout = (raw.memoryLayout === "single" || raw.memoryLayout === "by-type") ? raw.memoryLayout
+    : (((raw.settingsVersion ?? 0) < 5 && legacyFolder && legacyFolder !== MEMORY_FOLDER) ? "single" : d.memoryLayout);
+  s.memoryExtract = bool(raw.memoryExtract, d.memoryExtract);
+  if (s.memoryLayout === "by-type" && (!legacyFolder || legacyFolder === MEMORY_FOLDER)) s.memoryFolder = MEMORY_TYPE_FOLDER;
+  if (s.memoryLayout === "single" && !legacyFolder) s.memoryFolder = MEMORY_FOLDER;
+  s.settingsVersion = Math.max(s.settingsVersion, 5);
   s.history = Array.isArray(raw.history) ? raw.history.slice(-40) : [];
   s.sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
   if (Array.isArray(raw.profiles) && raw.profiles.length) {
@@ -4177,7 +4503,8 @@ class KuAgentPlugin extends Plugin {
     this.addCommand({ id: "switch-agent", name: this.t("va.switchAgentCmd"), callback: () => this.openAgentSwitcher() });
     this.addCommand({ id: "open-memory", name: this.t("va.openMemoryCmd"), callback: () => this.openMemoryNote() });
     this.addCommand({ id: "manage-memory", name: "管理长期记忆", callback: () => new MemoryManagerModal(this.app, this).open() });
-    this.addCommand({ id: "review-memory", name: this.t("va.reviewMemoryCmd"), callback: () => this.openMemoryReview() });
+      this.addCommand({ id: "review-memory", name: this.t("va.reviewMemoryCmd"), callback: () => this.openMemoryReview() });
+      this.addCommand({ id: "migrate-memory", name: this.t("va.migrateMemory"), callback: async () => { try { const r = await this.migrateMemoryToTypes(); new Notice(r.migrated ? this.t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : this.t("va.migrateNothing")); } catch (e) { new Notice(String((e && e.message) || e)); } } });
     this.addCommand({ id: "open-pilot", name: this.t("pilot.openCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "undo-agent-write", name: this.t("chat.undoLast"), callback: async () => { const r = await this.undoLastAgentWrite(); new Notice(r ? this.t("chat.undone", { path: r.path }) : this.t("chat.nothingToUndo")); } });
     this.setupIndexer();
@@ -4444,23 +4771,127 @@ class KuAgentPlugin extends Plugin {
       this._histCache = null;
     } catch (_) { /* ignore */ }
   }
-  get memoryFolder() { const f = normalizeFolder(this.settings.memoryFolder || ""); return f || MEMORY_FOLDER; }
-  get memoryFilePath() { return `${this.memoryFolder}/记忆.md`; }
-  get agentsFilePath() { return `${this.memoryFolder}/AGENTS.md`; }
+  get memoryLayout() { return this.settings.memoryLayout === "single" ? "single" : "by-type"; }
+  get memoryFolder() {
+    const f = normalizeFolder(this.settings.memoryFolder || "");
+    if (f) return f;
+    return this.memoryLayout === "by-type" ? "" : MEMORY_FOLDER;
+  }
+  get memoryRoot() { return this.memoryFolder || MEMORY_STD_ROOT; }
+  get memoryIndexPath() { return `${this.memoryRoot}/_索引.md`; }
+  get memoryFilePath() { return `${this.memoryRoot}/记忆.md`; }
+  get agentsFilePath() { return this.agentsFile || `${this.memoryRoot}/AGENTS.md`; }
+  async findAgentsFile() {
+    const candidates = [`${this.memoryRoot}/AGENTS.md`, `${MEMORY_STD_ROOT}/AGENTS.md`, "AGENTS.md"];
+    for (const p of candidates) {
+      try { const f = this.app.vault.getAbstractFileByPath(p); if (f instanceof TFile) return p; } catch (_) { /* ignore */ }
+    }
+    return "";
+  }
   async readAgentRules() {
-    try { const f = this.app.vault.getAbstractFileByPath(this.agentsFilePath); if (f instanceof TFile) return (await this.app.vault.read(f)).trim(); } catch (_) { /* ignore */ }
+    try {
+      const p = await this.findAgentsFile();
+      this.agentsFile = p;
+      if (!p) return "";
+      const f = this.app.vault.getAbstractFileByPath(p);
+      if (f instanceof TFile) return (await this.app.vault.read(f)).trim();
+    } catch (_) { /* ignore */ }
     return "";
   }
 
   // ---- memory ----
   async readMemoryData() {
-    const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath);
-    if (!(f instanceof TFile)) return { schemaVersion: 2, sessions: [], facts: [], exists: false };
-    return { ...parseMemoryData(await this.app.vault.cachedRead(f)), exists: true };
+    if (this.memoryLayout !== "by-type") {
+      const f = this.app.vault.getAbstractFileByPath(this.memoryFilePath);
+      if (!(f instanceof TFile)) return { schemaVersion: 2, sessions: [], facts: [], exists: false };
+      return { ...parseMemoryData(await this.app.vault.cachedRead(f)), exists: true };
+    }
+    // by-type：一条结论一行，读各类型登记文件（02-Memory/**/自动沉淀.md、03-Wiki/Decisions/自动沉淀.md）；文件即数据，删行即遗忘
+    const facts = [];
+    let exists = false;
+    for (const t of MEMORY_TYPE_NAMES) {
+      const f = this.app.vault.getAbstractFileByPath(memoryFileForType(this.memoryFolder, t));
+      if (!(f instanceof TFile)) continue;
+      exists = true;
+      try { facts.push(...parseMemoryNote(await this.app.vault.cachedRead(f), t).facts); }
+      catch (e) { console.warn("[ku-agent] memory note parse failed:", f.path, e); }
+    }
+    const legacy = this.app.vault.getAbstractFileByPath(this.memoryFilePath);
+    if (legacy instanceof TFile) {
+      try {
+        const data = parseMemoryData(await this.app.vault.cachedRead(legacy));
+        const have = new Set(facts.map((x) => dedupKey(x.content)));
+        for (const old of data.facts) {
+          const migrated = { ...old, category: memoryTypeOf(old.category) };
+          if (have.has(dedupKey(migrated.content))) continue;
+          facts.push(migrated); have.add(dedupKey(migrated.content));
+        }
+        return { schemaVersion: 2, sessions: data.sessions, facts, exists: true, legacy };
+      } catch (e) { console.warn("[ku-agent] legacy memory note unreadable; by-type files still used", e); }
+    }
+    return { schemaVersion: 2, sessions: [], facts, exists };
+  }
+  async writeMemoryNotes(facts, now = Date.now()) {
+    const folder = this.memoryFolder;
+    if (folder && folder.includes("..")) return [];   // 空 folder = 按 okf_schema.yaml 的标准目录登记表分文件
+    const groups = new Map(MEMORY_TYPE_NAMES.map((t) => [t, []]));
+    for (const f of normalizeMemoryFacts(facts)) groups.set(memoryTypeOf(f.category), [...(groups.get(memoryTypeOf(f.category)) || []), f]);
+    const written = [];
+    for (const [t, list] of groups) {
+      const path = memoryFileForType(folder, t);
+      const dir = path.slice(0, path.lastIndexOf("/"));
+      if (dir && !this.app.vault.getAbstractFileByPath(dir)) { try { await this.app.vault.createFolder(dir); } catch (_) { /* exists */ } }
+      const next = renderMemoryNote(list, t, now);
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile) {
+        const cur = await this.app.vault.cachedRead(file);
+        // 人工确认过的记忆文件（v0.3 的 status: stable / verified:，或旧版 status: verified）
+        // 机器不得覆写：只允许「原有行一条不少地追加」，否则改成文末追加待合并小节
+        const humanOwned = /status:\s*(stable|verified)\b/.test(cur) || /^verified:/m.test(cur);
+        if (humanOwned && !memoryDiffSmall(cur, next, list)) {
+          const merged = memoryPendingAppend(cur, next, list);
+          if (merged) await this.app.vault.modify(file, merged);
+          continue;
+        }
+        if (cur === next) continue;
+        await this.app.vault.modify(file, next);
+      } else if (list.length) { await this.app.vault.create(path, next); }
+      else continue;
+      written.push(path);
+    }
+    return written;
+  }
+  async appendMemoryIndex(type, fact) {
+    try {
+      const path = this.memoryIndexPath;
+      const t = memoryTypeOf(type);
+      const row = `| ${fmtDate(Date.now())} | ${t} | ${clip(fact.content, 60)} | \`${fact.id}\` |`;
+      const dir = path.slice(0, path.lastIndexOf("/"));
+      if (dir && !this.app.vault.getAbstractFileByPath(dir)) { try { await this.app.vault.createFolder(dir); } catch (_) { /* exists */ } }
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile) {
+        const cur = await this.app.vault.cachedRead(file);
+        if (cur.includes(`\`${fact.id}\``)) return;
+        await this.app.vault.modify(file, `${cur.trimEnd()}\n${row}\n`);
+        return;
+      }
+      await this.app.vault.create(path, `---\ntype: Memory\ntitle: 记忆写入流水\ndescription: ku-agent 每次沉淀或更新记忆后追加一行，指向所在笔记与记录 ID。\ntags:\n  - ai-memory\n  - ku-agent\nsources:\n  - resource: '${MEMORY_ACTOR}'\n    title: KU Agent 对话自动沉淀\ngenerated:\n  by: '${MEMORY_ACTOR}'\n  at: '${rfc3339(Date.now())}'\nstatus: draft\nx-personal:\n  uid: ku-agent-memory-index\n  category: index\n  scope: global\n  sensitivity: private\n  updated: '${fmtDate(Date.now())}'\n---\n\n# 记忆写入流水\n\n| 日期 | 类型 | 结论 | ID |\n|---|---|---|---|\n${row}\n`);
+    } catch (_) { /* 索引只是便利，失败不影响记忆 */ }
+  }
+  normalizeMemoryTypeFolderSetting() {
+    const raw = String(this.settings.memoryFolder ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!raw || raw === MEMORY_FOLDER) this.settings.memoryFolder = MEMORY_TYPE_FOLDER;   // "" = okf_schema.yaml 的标准目录
   }
   async readMemoryEntries() { return (await this.readMemoryData()).sessions; }
   async writeMemoryFile(entries, now, facts) {
     try {
+      if (this.memoryLayout === "by-type") {
+        const current = await this.readMemoryData();
+        const incomingFacts = facts === undefined ? current.facts : normalizeMemoryFacts(facts);
+        const nextFacts = mergeMemoryFacts(current.facts, incomingFacts);
+        await this.writeMemoryNotes(nextFacts, now);
+        return;
+      }
       const folder = this.memoryFolder, file = this.memoryFilePath;
       const current = await this.readMemoryData();
       const nextSessions = mergeMemorySessions(current.sessions, normalizeMemorySessions(entries));
@@ -4482,7 +4913,11 @@ class KuAgentPlugin extends Plugin {
   async saveMemoryFact(input) {
     const data = await this.readMemoryData();
     const fact = upsertMemoryFact(data.facts, input);
-    await this.writeMemoryFile(data.sessions, Date.now(), data.facts);
+    const now = Date.now();
+    fact.reviews = num(fact.reviews, 0); fact.lastReviewed = num(fact.lastReviewed, 0);
+    if (!fact.nextReview) fact.nextReview = now + DAY_MS;
+    await this.writeMemoryFile(data.sessions, now, data.facts);
+    if (this.memoryLayout === "by-type") await this.appendMemoryIndex(fact.category, fact);
     return fact;
   }
   async findMemoryFacts(query, limit = 5) {
@@ -4519,8 +4954,41 @@ class KuAgentPlugin extends Plugin {
     try {
       const now = Date.now(), data = await this.readMemoryData();
       const meta = { agent: this.profile.name, model: this.profile.model };
-      await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts);
+      if (this.memoryLayout !== "by-type") { await this.writeMemoryFile(mergeSession(data.sessions, events, now, meta), now, data.facts); return; }
+      // by-type 布局：只沉淀结论，不再把问答原文写进库
+      if (this.settings.memoryExtract === false || this._extracting) return;
+      this._extracting = true;
+      try {
+        const drafts = await this.distillConclusions(events, data.facts);
+        if (!drafts.length) return;
+        const folded = foldMemoryFacts(data.facts, drafts);
+        if (!folded.added && !folded.updated) return;
+        const stamp = Date.now();
+        await this.writeMemoryNotes(folded.facts, stamp);
+        for (const f of folded.facts.slice(-folded.added)) await this.appendMemoryIndex(f.category, f);
+        if (folded.added) new Notice(this.t("va.memorySaved", { n: folded.added, folder: this.memoryRoot }), 6000);
+      } finally { this._extracting = false; }
     } catch (e) { console.error("[ku-agent] session memory update skipped; source data preserved", e); }
+  }
+  async distillConclusions(events, facts) {
+    const dialogue = dialogueDigest(events);
+    if (!dialogue) return [];
+    const profile = this.profile;
+    if (!profile || !String(profile.apiKey || "").trim()) return [];
+    if (profile.protocol === "anthropic") { console.warn("[ku-agent] 结论沉淀暂不支持 anthropic 协议，已跳过"); return []; }
+    const lang = this.settings.language === "en" ? "en" : "zh";
+    const { text } = await chatOnce(this.transportCfg(), [{ role: "system", content: memoryConclusionPrompt(lang, facts || []) }, { role: "user", content: dialogue }], { temperature: 0, maxTokens: 700 });
+    return parseConclusions(text);
+  }
+  async dueMemory() {
+    const now = Date.now(), data = await this.readMemoryData();
+    if (this.memoryLayout === "by-type") return { now, data, items: data.facts.filter((f) => f.status === "active" && num(f.nextReview, 0) && f.nextReview <= now).sort((a, b) => a.nextReview - b.nextReview) };
+    return { now, data, items: dueEntries(data.sessions, now) };
+  }
+  async saveDueMemory(items, data, now, recalled) {
+    if (this.memoryLayout === "by-type") { for (const f of items) recalled ? markReviewed(f, now) : markForgotten(f, now); await this.writeMemoryNotes(data.facts, now); return; }
+    for (const e of items) recalled ? markReviewed(e, now) : markForgotten(e, now);
+    await this.writeMemoryFile(data.sessions, now, data.facts);
   }
   async openMemoryNote() {
     const file = this.memoryFilePath;
@@ -4529,23 +4997,39 @@ class KuAgentPlugin extends Plugin {
     if (f instanceof TFile) this.app.workspace.openLinkText(file.replace(/\.md$/, ""), "", false);
   }
   async openMemoryReview() {
-    const now = Date.now();
-    const entries = await this.readMemoryEntries();
-    const due = dueEntries(entries, now);
+    const { now, data, items: due } = await this.dueMemory();
     if (!due.length) { new Notice(this.t("va.memoryNothingDue")); return; }
-    const lines = due.map((e) => "· " + e.title);
+    const lines = due.map((e) => "· " + clip(e.title || e.content, 60));
     new ConfirmModal(this.app, this.t("va.memoryReviewTitle", { n: due.length }), lines, this.t("va.memoryRecalled"), this.t("va.memoryForgotten"), async () => {
-      for (const e of due) markReviewed(e, now);
-      await this.writeMemoryFile(entries, now);
-      new Notice(this.t("va.memoryReviewed", { n: due.length, left: dueEntries(entries, now).length }));
+      await this.saveDueMemory(due, data, now, true);
+      new Notice(this.t("va.memoryReviewed", { n: due.length, left: (await this.dueMemory()).items.length }));
     }, false, async () => {
-      for (const e of due) markForgotten(e, now);
-      await this.writeMemoryFile(entries, now);
+      await this.saveDueMemory(due, data, now, false);
     }).open();
   }
   notifyDueMemory() {
     if (!this.settings.memoryNotes) return;
-    this.readMemoryEntries().then((entries) => { const due = dueEntries(entries, Date.now()); if (due.length) new Notice(this.t("va.memoryDueToday", { n: due.length }), 8000); });
+    this.dueMemory().then(({ items }) => { if (items.length) new Notice(this.t("va.memoryDueToday", { n: items.length }), 8000); });
+  }
+  async migrateMemoryToTypes() {
+    // 一次性：把旧 记忆.md 的 facts / sessions 迁进 okf_schema.yaml 登记的类型文件
+    const data = await this.readMemoryData();
+    const drafts = [];
+    for (const f of data.facts || []) {
+      if (f.status !== "active") continue;
+      drafts.push({ statement: f.content, type: f.category, source: f.source || (f.tags || []).join(","), confidence: f.confidence, importance: f.importance, tags: f.tags });
+    }
+    for (const s of data.sessions || []) {
+      const points = s.points || [];
+      if (points.some((p) => /不要|别|一律|必须|禁止|永远|以后/i.test((p.a || "") + (p.q || "")))) {
+        const best = points.map((p) => p.a || "").sort((a, b) => b.length - a.length)[0] || s.title;
+        drafts.push({ statement: clip(best, 160), type: "偏好", source: `记忆 2.0 迁移：${s.title || s.session || ""}` });
+      }
+    }
+    if (!drafts.length) return { migrated: 0 };
+    const folded = foldMemoryFacts(data.facts || [], drafts);
+    const written = await this.writeMemoryNotes(folded.facts, Date.now());
+    return { migrated: folded.facts.filter((f) => f.status === "active").length, drafts: drafts.length, written };
   }
 }
 
@@ -4570,6 +5054,25 @@ module.exports.cosine = cosine;
 module.exports.extractJson = extractJson;
 module.exports.parseMemoryFile = parseMemoryFile;
 module.exports.renderMemoryFile = renderMemoryFile;
+module.exports.MEMORY_TYPES = MEMORY_TYPES;
+module.exports.MEMORY_TYPE_NAMES = MEMORY_TYPE_NAMES;
+module.exports.MEMORY_TYPE_FOLDER = MEMORY_TYPE_FOLDER;
+module.exports.MEMORY_TARGETS = MEMORY_TARGETS;
+module.exports.MEMORY_INDEX_PATH = MEMORY_INDEX_PATH;
+module.exports.MEMORY_STD_ROOT = MEMORY_STD_ROOT;
+module.exports.memoryTarget = memoryTarget;
+module.exports.rfc3339 = rfc3339;
+module.exports.memoryTypeOf = memoryTypeOf;
+module.exports.memoryFileForType = memoryFileForType;
+module.exports.parseMemoryNote = parseMemoryNote;
+module.exports.renderMemoryNote = renderMemoryNote;
+module.exports.foldMemoryFacts = foldMemoryFacts;
+module.exports.overlapRatio = overlapRatio;
+module.exports.memoryDiffSmall = memoryDiffSmall;
+module.exports.memoryPendingAppend = memoryPendingAppend;
+module.exports.parseConclusions = parseConclusions;
+module.exports.dialogueDigest = dialogueDigest;
+module.exports.memoryConclusionPrompt = memoryConclusionPrompt;
 module.exports.mergeSession = mergeSession;
 module.exports.maxOutputForModel = maxOutputForModel;
 module.exports.resolveSearch = resolveSearch;

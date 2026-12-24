@@ -37,3 +37,19 @@ topK 8 / contextBudgetTokens 3500 / maxInputTokens / maxOutputTokens；profile�
 - qwen3.8-flash 若无视 `thinking_budget`：考虑混合思考档位模型（qwen-plus 可关思考）。
 - 检索词构造仍带完整用户消息（历史已瘦身，影响有限）。
 - 单文件 4500 行的模块化拆分（README 路线）。
+
+## 记忆层（1.2.0 起）
+
+对话结束后另发一次小请求，把这轮的**结论**抽成最多 3 条，按类型写进库内笔记：
+
+| 类型 | 文件 | OKF type |
+|---|---|---|
+| 偏好 | `02-Memory/Preferences/自动沉淀.md` | Preference |
+| 事实 | `02-Memory/Long-Term/自动沉淀.md` | Memory |
+| 经验 | `02-Memory/Episodic/自动沉淀.md` | Memory |
+| 目标 | `02-Memory/Long-Term/目标.md` | Memory |
+| 决定 | `03-Wiki/Decisions/自动沉淀.md` | Decision |
+
+- 纯函数（可测、无 Obsidian 依赖）：`memoryTypeOf` / `memoryFileForType` / `renderMemoryNote` / `parseMemoryNote` / `foldMemoryFacts` / `overlapRatio` / `memoryDiffSmall` / `memoryPendingAppend` / `parseConclusions` / `dialogueDigest` / `memoryConclusionPrompt`，均挂在 `module.exports` 上，测试用 `node:vm` 从源码抠声明执行（因此**别名表必须写在同一个对象字面量里**，独立的 `Object.assign` 语句在沙箱里不会执行）。
+- 落点常量：`MEMORY_TARGETS`（登记表）/ `MEMORY_TYPE_FOLDER = ""`（空=标准目录，非空=用户自定义统一目录）/ `MEMORY_STD_ROOT` / `MEMORY_INDEX_PATH` / `MEMORY_ACTOR = "tool:ku-agent"`。
+- 不变式：一条结论一行；`status` 机器只写 draft；人工确认过的文件只追加「## 待合并更新」；密钥正则命中即拒收；语义冲突只标 `review_required` 不删旧条；旧 `记忆.md` 只读兼容。

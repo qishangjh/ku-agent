@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+### 记忆改为「按类型自动沉淀」
+
+- 对话里抽取的**结论**（不再存完整问答）按五类分文件写入：偏好 `02-Memory/Preferences/自动沉淀.md`、事实 `02-Memory/Long-Term/自动沉淀.md`、经验 `02-Memory/Episodic/自动沉淀.md`、目标 `02-Memory/Long-Term/目标.md`、决定 `03-Wiki/Decisions/自动沉淀.md`；流水登记在 `02-Memory/_索引.md`。落点与 `okf_schema.yaml` 的 `memory_root`、`Standards/DATA-DICTIONARY.md` §3/§4 一致。
+- **一条结论一行**，行尾 HTML 注释存机器字段（id / created / reviews / due / strength / confidence / importance / source / tags）。**改这行文字就是就地修正，删掉这一行就是遗忘**——不必进设置面板。
+- 新增回合结束后的结论抽取（一次小请求，最多 3 条，temperature 0）：含密钥的结论一律拒收；与已有结论去重（精确键 + 包含关系 + 词面重合三级判定）；语义冲突只标 `review_required` 并保留旧条，不自动删。可用设置关闭。
+- frontmatter 升级为 OKF v0.3 + `x-personal`：`type` 取 `Preference|Memory|Decision`，机器只写 `status: draft`。人工确认过的文件（`stable` 或有 `verified:`）不再被覆写，新结论改为追加到文末「## 待合并更新」。
+- 分类型记忆文件不再被索引排除，「我的偏好是什么」这类提问可直接命中；旧版单文件 `记忆.md` 仍可读取（只读兼容，不再回写），设置页提供「把旧记忆文件按类型拆分」一次性迁移。
+- 修复：长期约束 `AGENTS.md` 的查找此前只找插件目录，现按 `02-Memory/AGENTS.md → 库根 AGENTS.md` 回退，规则真正注入系统提示。
+- 修复：`foldMemoryFacts` 此前浅拷贝输入，墓碑与时间戳会写回调用方数组，连续折叠互相污染。
+- 测试：`tests/memory-types.test.js`（9 项，覆盖类型映射、v0.3 往返、折叠规则、密钥拒收、待合并追加、摘要预算、抽取解析与提示词）+ 既有 `tests/memory.test.js`（6 项）全通过。
+- 已知限制：结论抽取目前只支持 OpenAI 兼容协议（Anthropic profile 会跳过并告警）；复习曲线仍按条目时间近似，未按类型分权。
+
 ## 1.1.0 — Memory 2.0
 
 - Introduce schema-v2 memory storage with separate durable facts and episodic session records.

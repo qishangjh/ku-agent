@@ -1,9 +1,9 @@
 {
   "id": "ku-agent",
   "name": "KU Agent",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minAppVersion": "1.7.2",
-  "description": "全能笔记助手 KU Agent：合并 RAG 引用问答、向量索引检索、笔记整理整合、多智能体 agentic 编辑与「拆解→确认→执行」任务编排.",
+  "description": "全能笔记助手 KU Agent：RAG 引用问答、向量索引、笔记整理、多智能体编辑，新增按类型自动沉淀的长期记忆（一类一个文件、一条结论一行）。",
   "author": "qishangjh",
   "isDesktopOnly": false
 }
