@@ -380,6 +380,7 @@ const STRINGS = {
     "va.memoryLayout": "记忆布局", "va.memoryLayoutDesc": "按类型分文件：偏好/事实/经验/目标写进 02-Memory 对应子目录，决定写进 03-Wiki/Decisions，一条结论一行，删掉那一行就是遗忘（落点见 00-System/okf_schema.yaml 与 Standards/DATA-DICTIONARY.md）。旧版布局：单个 记忆.md，含完整问答与数据块。",
     "va.memoryLayoutByType": "按类型分文件（只存结论）", "va.memoryLayoutSingle": "旧版（单文件 + 问答原文）",
     "va.memoryExtract": "回合结束后自动沉淀结论", "va.memoryExtractDesc": "每轮对话后额外发一次小请求，只抽取 0-3 条可复用结论（偏好 / 决定 / 经验 / 目标 / 长期事实）。不抽临时细节，不抽任何密钥。关闭后只在显式调用 remember_fact 时写入。",
+    "va.memorySemantic": "自动关联记忆时允许语义兜底", "va.memorySemanticDesc": "每轮提问都会先按关键词命中记忆；命中不足时用向量索引再捞一次记忆文件里的行（只读，不额外发请求给对话模型）。问法和记忆用词不同时更稳，代价是每次多一发嵌入请求。",
     "va.migrateMemory": "把旧记忆文件按类型拆分", "va.migrateMemoryDesc": "一次性：把旧 记忆.md 里的长期事实与会话里的偏好类结论迁进分类型文件。原始文件不会被删改。",
     "va.migrateDone": "已迁移 {n} 条结论 → {files}", "va.migrateNothing": "没有需要迁移的旧记忆。",
     "va.copyMessage": "复制这条消息", "va.copied": "已复制", "va.copyFailed": "复制失败",
@@ -3775,9 +3776,10 @@ class AgentView extends ItemView {
     const date = localDateStr();
       ctx.push(lang === "zh" ? `今天日期：${date}` : `Today: ${date}`);
       if (this.plugin.memoryLayout === "by-type") {
+        const memFiles = MEMORY_TYPE_NAMES.map((t) => memoryFileForType(this.plugin.memoryFolder, t)).join("、");
         ctx.push(lang === "zh"
-          ? `长期记忆位置：${this.plugin.memoryFolder}/ 下的 偏好.md、事实.md、决定.md、经验.md、目标.md，一条结论一行（行尾 HTML 注释里带 id / 复习状态）。用户可随手编辑，删掉那一行就是遗忘；status: verified 的文件只允许追加「## 待合并更新」。写入用 remember_fact，读取用 search_memory，删除先确认 ID 再 forget_memory。`
-          : `Durable memory lives in ${this.plugin.memoryFolder}/ as 偏好.md, 事实.md, 决定.md, 经验.md, 目标.md — one conclusion per line (trailing HTML comment carries id / review state). The human edits these files directly; deleting a line means forgetting. Files with status: verified accept only an appended "## 待合并更新" section. Use remember_fact to write, search_memory to read, and confirm the id before forget_memory.`);
+          ? `长期记忆位置：${memFiles}（一类记忆一个文件）。一条结论一行，行尾 HTML 注释里带 id / 复习状态；用户可随手编辑，删掉那一行就是遗忘。已被人工确认（status: stable 或 verified）的文件只允许文末追加「## 待合并更新」，不得覆写。相关记忆已自动附在下方，需要更多时用 search_memory；写入用 remember_fact，删除先确认 ID 再 forget_memory。`
+          : `Durable memory lives in ${memFiles} (one file per memory type): one conclusion per line, trailing HTML comment carries id / review state. The human edits these lines directly and deleting one means forgetting. Files already confirmed by a human (status: stable or verified) accept only an appended "## 待合并更新" section — never rewrite them. Relevant memories are attached below automatically; call search_memory for more, remember_fact to write, and confirm the id before forget_memory.`);
       }
     if (profile.autoContext) {
       const af = this.app.workspace.getActiveFile();
@@ -4231,6 +4233,7 @@ class KuAgentSettingTab extends PluginSettingTab {
       });
       if (this.plugin.memoryLayout === "by-type") {
         S().setName(t("va.memoryExtract")).setDesc(t("va.memoryExtractDesc")).addToggle((tg) => tg.setValue(s.memoryExtract !== false).onChange(async (v) => { s.memoryExtract = v; await save(); }));
+        S().setName(t("va.memorySemantic")).setDesc(t("va.memorySemanticDesc")).addToggle((tg) => tg.setValue(s.memorySemantic !== false).onChange(async (v) => { s.memorySemantic = v; await save(); }));
         S().setName(t("va.migrateMemory")).setDesc(t("va.migrateMemoryDesc")).addButton((b) => b.setButtonText(t("va.migrateMemory")).setCta().onClick(async () => {
           try {
             const r = await this.plugin.migrateMemoryToTypes();
@@ -4312,7 +4315,7 @@ const XI_DEFAULTS = {
 };
 function defaultSettings() {
   const profile = makeProfile("deepseek");
-  return { ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id, history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_TYPE_FOLDER, memoryLayout: "by-type", memoryExtract: true, agentReasoningEffort: "auto", inboxFolder: "收集箱" };
+  return { ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id, history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_TYPE_FOLDER, memoryLayout: "by-type", memoryExtract: true, memorySemantic: true, agentReasoningEffort: "auto", inboxFolder: "收集箱" };
 }
 function sanitizeSettings(raw) {
   const d = defaultSettings();
@@ -4362,6 +4365,7 @@ function sanitizeSettings(raw) {
   s.memoryLayout = (raw.memoryLayout === "single" || raw.memoryLayout === "by-type") ? raw.memoryLayout
     : (((raw.settingsVersion ?? 0) < 5 && legacyFolder && legacyFolder !== MEMORY_FOLDER) ? "single" : d.memoryLayout);
   s.memoryExtract = bool(raw.memoryExtract, d.memoryExtract);
+  s.memorySemantic = bool(raw.memorySemantic, d.memorySemantic);
   if (s.memoryLayout === "by-type" && (!legacyFolder || legacyFolder === MEMORY_FOLDER)) s.memoryFolder = MEMORY_TYPE_FOLDER;
   if (s.memoryLayout === "single" && !legacyFolder) s.memoryFolder = MEMORY_FOLDER;
   s.settingsVersion = Math.max(s.settingsVersion, 5);
@@ -4922,8 +4926,33 @@ class KuAgentPlugin extends Plugin {
   }
   async findMemoryFacts(query, limit = 5) {
     const data = await this.readMemoryData();
-    // Retrieval is read-only: avoid rewriting the shared OneDrive note on every prompt.
-    return searchMemoryFacts(data.facts, query, limit);
+    // 只读：每轮提问都会走到这里，绝不能顺手回写共享笔记
+    const hits = searchMemoryFacts(data.facts, query, limit);
+    if (this.settings.memorySemantic === false || hits.length >= 2 || !data.facts.length) return hits;
+    // 语义兜底：问法和记忆用词不同时，词面命中会漏；向量索引里记忆文件已收录，
+    // 于是从命中行的行尾注释反查 id。仅在词面命中不足时多跑一次本地检索，不给对话模型额外发请求。
+    try {
+      const idx = this.indexer;
+      if (!idx || !idx.store || !idx.store.vectors || !idx.store.vectors.size) return hits;
+      const memPaths = new Set(this.memoryLayout === "by-type"
+        ? MEMORY_TYPE_NAMES.map((t) => memoryFileForType(this.memoryFolder, t))
+        : [this.memoryFilePath]);
+      const r = await idx.retrieve(String(query || ""), { topK: Math.max(6, limit * 2) });
+      const known = new Set(hits.map((f) => f.id));
+      const out = hits.slice();
+      for (const hit of (r && r.hits) || []) {
+        const chunk = idx.index.getChunk(hit.id);
+        if (!chunk || !memPaths.has(chunk.path)) continue;
+        for (const m of String(chunk.text || "").matchAll(/id=(mf_[A-Za-z0-9_]+)/g)) {
+          if (known.has(m[1])) continue;
+          const fact = data.facts.find((f) => f.id === m[1] && f.status === "active");
+          if (!fact) continue;
+          known.add(m[1]); out.push(fact);
+          if (out.length >= limit) return out;
+        }
+      }
+      return out;
+    } catch (e) { return hits; }
   }
   async updateMemoryFact(id, patch) {
     const data = await this.readMemoryData();

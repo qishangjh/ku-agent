@@ -9,6 +9,7 @@
 - 新增回合结束后的结论抽取（一次小请求，最多 3 条，temperature 0）：含密钥的结论一律拒收；与已有结论去重（精确键 + 包含关系 + 词面重合三级判定）；语义冲突只标 `review_required` 并保留旧条，不自动删。可用设置关闭。
 - frontmatter 升级为 OKF v0.3 + `x-personal`：`type` 取 `Preference|Memory|Decision`，机器只写 `status: draft`。人工确认过的文件（`stable` 或有 `verified:`）不再被覆写，新结论改为追加到文末「## 待合并更新」。
 - 分类型记忆文件不再被索引排除，「我的偏好是什么」这类提问可直接命中；旧版单文件 `记忆.md` 仍可读取（只读兼容，不再回写），设置页提供「把旧记忆文件按类型拆分」一次性迁移。
+- **每轮提问自动关联记忆**：系统提示里按最近一条提问检索记忆并注入「## 相关长期记忆」（最多 6 条）。词面命中不足两条时改用向量索引兜底，从记忆文件的命中行行尾注释反查 id 补齐——问法与记忆用词不同也不会漏。可用设置「自动关联记忆时允许语义兜底」关闭（关闭后只走词面匹配，零额外开销）。
 - 修复：长期约束 `AGENTS.md` 的查找此前只找插件目录，现按 `02-Memory/AGENTS.md → 库根 AGENTS.md` 回退，规则真正注入系统提示。
 - 修复：`foldMemoryFacts` 此前浅拷贝输入，墓碑与时间戳会写回调用方数组，连续折叠互相污染。
 - 测试：`tests/memory-types.test.js`（9 项，覆盖类型映射、v0.3 往返、折叠规则、密钥拒收、待合并追加、摘要预算、抽取解析与提示词）+ 既有 `tests/memory.test.js`（6 项）全通过。
@@ -31,4 +32,3 @@
 - Add automated regression tests for recall filtering, Chinese bigram matching, deleted facts, settings sanitization, legacy migration, fail-closed behavior, and tombstone preservation.
 - Add `npm test` to the CI workflow; tests, build, and JavaScript syntax validation pass.
 - Verify Android runtime basics on Obsidian: durable memory write, precise retrieval, and unrelated-query rejection.
-

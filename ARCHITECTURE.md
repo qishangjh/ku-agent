@@ -53,3 +53,9 @@ topK 8 / contextBudgetTokens 3500 / maxInputTokens / maxOutputTokens；profile�
 - 纯函数（可测、无 Obsidian 依赖）：`memoryTypeOf` / `memoryFileForType` / `renderMemoryNote` / `parseMemoryNote` / `foldMemoryFacts` / `overlapRatio` / `memoryDiffSmall` / `memoryPendingAppend` / `parseConclusions` / `dialogueDigest` / `memoryConclusionPrompt`，均挂在 `module.exports` 上，测试用 `node:vm` 从源码抠声明执行（因此**别名表必须写在同一个对象字面量里**，独立的 `Object.assign` 语句在沙箱里不会执行）。
 - 落点常量：`MEMORY_TARGETS`（登记表）/ `MEMORY_TYPE_FOLDER = ""`（空=标准目录，非空=用户自定义统一目录）/ `MEMORY_STD_ROOT` / `MEMORY_INDEX_PATH` / `MEMORY_ACTOR = "tool:ku-agent"`。
 - 不变式：一条结论一行；`status` 机器只写 draft；人工确认过的文件只追加「## 待合并更新」；密钥正则命中即拒收；语义冲突只标 `review_required` 不删旧条；旧 `记忆.md` 只读兼容。
+
+### 每轮自动关联（只读）
+
+`buildSystemPrompt()` 拿最近一条用户消息 → `findMemoryFacts(query, 6)` → 命中的结论作为「## 相关长期记忆（供当前回答参考）」注入系统提示；同时提示里给出五类落点路径，模型可再调 `search_memory` 扩查。
+
+词面命中少于 2 条时走**语义兜底**：`indexer.retrieve()` 的结果只保留落在记忆文件（`memoryFileForType` 算出的路径集合）里的 chunk，再按行尾注释 `id=mf_*` 反查条目补齐——这样「问法」和「记忆用词」不同也不会漏（例：记的是「台账结案即删」，问的是「处理完的清单还要留着吗」）。整条链路**只读，绝不回写笔记**；设置项 `memorySemantic` 关掉后只走词面匹配，零额外开销。
