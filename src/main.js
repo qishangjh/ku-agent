@@ -2244,7 +2244,10 @@ function memoryTarget(type) { return MEMORY_TARGETS[memoryTypeOf(type)] || MEMOR
 function memoryFileForType(folder, type) {
   const t = memoryTypeOf(type), tgt = memoryTarget(t);
   const root = String(folder ?? "").trim().replace(/\/+$/, "");
-  return root ? `${root}/${t}.md` : `${tgt.dir}/${tgt.file}`;
+  // 填成标准根（02-Memory）等于「用默认落点」，不能退化成 02-Memory/偏好.md 这种平铺，
+  // 否则违反 okf_schema.yaml 的 memory_root + DATA-DICTIONARY §4 的子目录约定。
+  if (!root || root.replace(/\\/g, "/") === MEMORY_STD_ROOT) return `${tgt.dir}/${tgt.file}`;
+  return `${root}/${t}.md`;
 }
 function rfc3339(ms) {
   const d = new Date(ms), p = (n) => String(n).padStart(2, "0");
@@ -4361,7 +4364,9 @@ function sanitizeSettings(raw) {
   s.memoryFolder = (typeof raw.memoryFolder === "string" && normalizeFolder(raw.memoryFolder)) || d.memoryFolder;
   // Memory 2.1：默认改成「按类型分文件、只存结论」。
   // 老用户若显式自定义过文件夹（不是旧默认 "KU Agent"），视为想保持原样 → 落到 single 布局，不动他的路径。
-  const legacyFolder = typeof raw.memoryFolder === "string" ? normalizeFolder(raw.memoryFolder) : "";
+  // 但填成标准根（02-Memory）不算自定义：那是 1.2.0 之前写死过的默认值，留着会让记忆平铺到 02-Memory/偏好.md
+  const rawFolder = typeof raw.memoryFolder === "string" ? normalizeFolder(raw.memoryFolder) : "";
+  const legacyFolder = (rawFolder && rawFolder !== MEMORY_STD_ROOT) ? rawFolder : "";
   s.memoryLayout = (raw.memoryLayout === "single" || raw.memoryLayout === "by-type") ? raw.memoryLayout
     : (((raw.settingsVersion ?? 0) < 5 && legacyFolder && legacyFolder !== MEMORY_FOLDER) ? "single" : d.memoryLayout);
   s.memoryExtract = bool(raw.memoryExtract, d.memoryExtract);
@@ -4849,9 +4854,11 @@ class KuAgentPlugin extends Plugin {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file instanceof TFile) {
         const cur = await this.app.vault.cachedRead(file);
-        // 人工确认过的记忆文件（v0.3 的 status: stable / verified:，或旧版 status: verified）
-        // 机器不得覆写：只允许「原有行一条不少地追加」，否则改成文末追加待合并小节
-        const humanOwned = /status:\s*(stable|verified)\b/.test(cur) || /^verified:/m.test(cur);
+        // 人工确认过的记忆文件机器不得覆写。判定只看 frontmatter 区，
+        // 否则会命中正文里给人类看的说明句（里面就出现过 status: stable 字样）。
+        const fmEnd = cur.indexOf("---", cur.indexOf("---") + 3);
+        const fm = fmEnd > 0 ? cur.slice(0, fmEnd) : "";
+        const humanOwned = /^status:\s*(stable|verified)\s*$/m.test(fm) || /^verified:/m.test(fm);
         if (humanOwned && !memoryDiffSmall(cur, next, list)) {
           const merged = memoryPendingAppend(cur, next, list);
           if (merged) await this.app.vault.modify(file, merged);
@@ -4862,6 +4869,8 @@ class KuAgentPlugin extends Plugin {
       } else if (list.length) { await this.app.vault.create(path, next); }
       else continue;
       written.push(path);
+      // 记下这个文件里真正落盘的结论 id，索引只对它们追加流水行（否则会出现有流水无正文的孤条目）
+      for (const f of list) this._lastWritten = (this._lastWritten || new Set()).add(f.id);
     }
     return written;
   }
@@ -4876,7 +4885,12 @@ class KuAgentPlugin extends Plugin {
       if (file instanceof TFile) {
         const cur = await this.app.vault.cachedRead(file);
         if (cur.includes(`\`${fact.id}\``)) return;
-        await this.app.vault.modify(file, `${cur.trimEnd()}\n${row}\n`);
+        // 必须插在最后一行表格数据之后：文件尾部常还有别的小节，直接追加会把表格打断
+        const lines = cur.split(/\r?\n/);
+        let last = -1;
+        for (let i = lines.length - 1; i >= 0; i--) if (/^\|\s/.test(lines[i])) { last = i; break; }
+        if (last < 0) lines.push(row); else lines.splice(last + 1, 0, row);
+        await this.app.vault.modify(file, lines.join("\n").replace(/\n{3,}/g, "\n\n"));
         return;
       }
       await this.app.vault.create(path, `---\ntype: Memory\ntitle: 记忆写入流水\ndescription: ku-agent 每次沉淀或更新记忆后追加一行，指向所在笔记与记录 ID。\ntags:\n  - ai-memory\n  - ku-agent\nsources:\n  - resource: '${MEMORY_ACTOR}'\n    title: KU Agent 对话自动沉淀\ngenerated:\n  by: '${MEMORY_ACTOR}'\n  at: '${rfc3339(Date.now())}'\nstatus: draft\nx-personal:\n  uid: ku-agent-memory-index\n  category: index\n  scope: global\n  sensitivity: private\n  updated: '${fmtDate(Date.now())}'\n---\n\n# 记忆写入流水\n\n| 日期 | 类型 | 结论 | ID |\n|---|---|---|---|\n${row}\n`);
@@ -4884,7 +4898,9 @@ class KuAgentPlugin extends Plugin {
   }
   normalizeMemoryTypeFolderSetting() {
     const raw = String(this.settings.memoryFolder ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (!raw || raw === MEMORY_FOLDER) this.settings.memoryFolder = MEMORY_TYPE_FOLDER;   // "" = okf_schema.yaml 的标准目录
+    // "" = okf_schema.yaml 的标准目录；把误填成标准根（02-Memory）或旧目录（KU Agent）的设置归一，
+    // 否则 memoryFileForType 会退化成 02-Memory/偏好.md 这种平铺
+    if (!raw || raw === MEMORY_FOLDER || raw === MEMORY_STD_ROOT) this.settings.memoryFolder = MEMORY_TYPE_FOLDER;
   }
   async readMemoryEntries() { return (await this.readMemoryData()).sessions; }
   async writeMemoryFile(entries, now, facts) {
