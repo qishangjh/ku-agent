@@ -6247,7 +6247,11 @@ class KuAgentSettingTab extends PluginSettingTab {
     const S = () => new Setting(body);
 
     if (this.activeTab === "core") {
-      this.renderCoreSettings(body, S, save, saveDeb);
+      try { this.renderCoreSettings(body, S, save, saveDeb); }
+      catch (err) {
+        body.createDiv({ cls: "va-hint va-warn", text: L0("核心引擎界面渲染失败：", "Core v2 settings failed to render: ") + safeError(err) });
+        console.error("ku-agent core settings", err);
+      }
     } else if (this.activeTab === "agents") {
       body.createDiv({ cls: "va-hint", text: t("va.agentsHeadingDesc") });
       this.renderAgentManager(body);
@@ -6376,7 +6380,7 @@ class KuAgentSettingTab extends PluginSettingTab {
     head.createDiv({ cls: "ku-sec-icon", text: icon });
     const text = head.createDiv({ cls: "ku-sec-text" });
     const titleEl = text.createDiv({ cls: "ku-sec-title" });
-    titleEl.createSpan({ text });
+    titleEl.createSpan({ text: title });
     if (badgeCtor) badgeCtor(titleEl);
     text.createDiv({ cls: "ku-sec-desc", text: desc });
     if (controlCtor) controlCtor(head);
@@ -6644,13 +6648,13 @@ class KuAgentSettingTab extends PluginSettingTab {
     dirInp.addEventListener("change", () => { s.okfExportDir = normalizeFolder(dirInp.value) || "06-Exports/OKF-Bundles/core-v2"; saveDeb(); });
     row4.createEl("button", { cls: "ku-btn is-cta", text: "⇩ " + L("立即导出", "Export now") }).addEventListener("click", async (e) => {
       const b = e.currentTarget;
-      b.setDisabled(true);
+      b.disabled = true;
       try {
         const r = await this.plugin.runtime.exportOkfBundle();
         new Notice(r.ok ? L(`OKF 导出完成：${r.entries} 条 → ${r.dir}`, `OKF exported: ${r.entries} entries → ${r.dir}`)
           : L("OKF 导出失败：" + JSON.stringify(r.errors || []).slice(0, 300), "OKF export failed: " + JSON.stringify(r.errors || []).slice(0, 300)));
       } catch (err) { new Notice(L("OKF 导出失败：", "OKF export failed: ") + safeError(err)); }
-      finally { b.setDisabled(false); }
+      finally { b.disabled = false; }
     });
   }
 
