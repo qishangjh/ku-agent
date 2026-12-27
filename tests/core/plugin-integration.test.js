@@ -79,3 +79,49 @@ test("Indexer.retrieve works offline with BM25-only (no embedding API key)", asy
   assert.equal(res.context.citations[0].source, "03-Wiki/混合检索.md");
   assert.ok(res.context.prompt.includes("混合检索"));
 });
+
+test("runtime.exportOkfBundle writes nested markdown paths without root artifacts", async () => {
+  const settings = plugin.sanitizeSettings({});
+  const dirs = new Set([""]);
+  const files = new Map([
+    ["03-Wiki/Decisions/单库.md", "---\ntype: Decision\ntitle: 单库决定\ndescription: 单库为真源\ntags: [架构]\nsources:\n  - resource: scope:对话\nx-personal:\n  uid: dec-1\n  updated: '2026-12-27'\n---\n\n# 单库决定\n正文。\n"],
+    ["02-Memory/Preferences/自动沉淀.md", "- 偏好本地模型 <!-- id=mf_1 -->\n"],
+  ]);
+  const adapter = {
+    async exists(p) { return dirs.has(p) || files.has(p); },
+    async mkdir(p) {
+      const parent = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+      if (!dirs.has(parent)) throw new Error("ENOENT: parent missing for " + p);
+      if (files.has(p)) throw new Error("EISDIR: " + p);
+      dirs.add(p);
+    },
+    async write(p, content) {
+      const parent = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+      if (!dirs.has(parent)) throw new Error("ENOENT: parent missing for " + p);
+      files.set(p, content);
+    },
+  };
+  const fakePlugin = {
+    settings,
+    app: {
+      vault: {
+        configDir: ".obsidian",
+        adapter,
+        getMarkdownFiles: () => [...files.keys()].filter((k) => !k.startsWith(settings.okfExportDir + "/")).map((path) => ({ path, basename: path.split("/").pop().replace(/\.md$/, "") })),
+        cachedRead: async (f) => files.get(typeof f === "string" ? f : f.path),
+      },
+    },
+  };
+  const runtime = Object.create(plugin.KuAgentRuntime.prototype);
+  runtime.plugin = fakePlugin;
+  const res = await runtime.exportOkfBundle();
+  assert.equal(res.ok, true);
+  assert.equal(res.entries, 2);
+  const base = settings.okfExportDir;
+  assert.ok(files.has(`${base}/manifest.json`));
+  assert.ok(files.has(`${base}/knowledge.jsonl`));
+  assert.ok(files.has(`${base}/markdown/03-Wiki/Decisions/单库.md`));
+  assert.equal(JSON.parse(files.get(`${base}/manifest.json`)).entries[0].path, "03-Wiki/Decisions/单库.md");
+  assert.equal([...files.keys()].filter((k) => /^ku-[a-z0-9]+\.md$/.test(k)).length, 0, "no root-level uid.md artifact");
+  assert.equal([...dirs].filter((k) => /^ku-[a-z0-9]+\.md$/.test(k)).length, 0, "no root-level uid.md directory");
+});

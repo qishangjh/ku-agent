@@ -333,7 +333,10 @@ function validateKnowledgeRecord(record, opts = {}) {
 
 function buildOkfBundle(records, opts = {}) {
   const entries = records.map((r) => {
-    const canonical = r.frontmatter ? fromMarkdown(r.raw || "") : normalizeKnowledgeRecord(r);
+    const pass = { path: r?.path || "", title: r?.title || "", actor: opts.actor, nowIso: opts.nowIso };
+    const canonical = r && r.frontmatter
+      ? fromMarkdown(r.raw || "", pass)
+      : normalizeKnowledgeRecord(r, pass);
     return { canonical, validation: validateKnowledgeRecord(canonical, opts) };
   });
   const invalid = entries.filter((e) => !e.validation.ok);

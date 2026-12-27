@@ -24,6 +24,16 @@ function normalizeBaseUrl(r) {
 function normalizeFolder(r) {
   return String(r ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/");
 }
+// Obsidian 的 adapter.mkdir 只创建单层目录：逐段建目录，避免多层路径 ENOENT。
+async function ensureAdapterDir(adapter, dir) {
+  const norm = normalizeFolder(dir);
+  if (!norm) return;
+  let cur = "";
+  for (const seg of norm.split("/")) {
+    cur = cur ? `${cur}/${seg}` : seg;
+    if (!(await adapter.exists(cur))) await adapter.mkdir(cur);
+  }
+}
 function foldersFromText(text) {
   const out = [];
   const seen = new Set();
@@ -4929,15 +4939,16 @@ class KuAgentRuntime {
     }
     const bundle = buildOkfBundle(records, { force: opts.force !== false });
     if (!bundle.ok) return bundle;
-    if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+    await ensureAdapterDir(adapter, dir);
     await adapter.write(`${dir}/manifest.json`, JSON.stringify(bundle.manifest, null, 2));
     await adapter.write(`${dir}/knowledge.jsonl`, bundle.jsonl);
     const mdDir = `${dir}/markdown`;
-    if (!(await adapter.exists(mdDir))) await adapter.mkdir(mdDir);
+    await ensureAdapterDir(adapter, mdDir);
     for (const item of bundle.markdown) {
-      const target = normalizeFolder(item.path);
-      const parent = target.replace(/\/[^/]+$/, "");
-      if (parent && !(await adapter.exists(parent))) await adapter.mkdir(parent);
+      const rel = normalizeFolder(item.path || `${item["x-personal"]?.uid || "note"}.md`);
+      const target = normalizeFolder(`${mdDir}/${rel}`);
+      const parent = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
+      if (parent) await ensureAdapterDir(adapter, parent);
       await adapter.write(target, item.content);
     }
     return { ok: true, dir, entries: bundle.manifest.entry_count };
@@ -5068,7 +5079,7 @@ class KuAgentPlugin extends Plugin {
       this.addCommand({ id: "migrate-memory", name: this.t("va.migrateMemory"), callback: async () => { try { const r = await this.migrateMemoryToTypes(); new Notice(r.migrated ? this.t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : this.t("va.migrateNothing")); } catch (e) { new Notice(safeError(e)); } } });
     this.addCommand({ id: "open-pilot", name: this.t("pilot.openCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "undo-agent-write", name: this.t("chat.undoLast"), callback: async () => { const r = await this.undoLastAgentWrite(); new Notice(r ? this.t("chat.undone", { path: r.path }) : this.t("chat.nothingToUndo")); } });
-    this.addCommand({ id: "export-okf", name: "导出 OKF v0.3 知识包", callback: async () => { try { const r = await this.runtime.exportOkfBundle(); new Notice(r.ok ? `OKF 导出完成：${r.entries} 条 → ${r.dir}` : `OKF 导出失败：${(r.errors || []).length} 条不合规`); } catch (e) { new Notice(safeError(e)); } } });
+    this.addCommand({ id: "export-okf", name: "导出 OKF v0.3 知识包", callback: async () => { try { const r = await this.runtime.exportOkfBundle(); new Notice(r.ok ? `OKF 导出完成：${r.entries} 条 → ${r.dir}` : `OKF 导出失败：${JSON.stringify(r.errors || []).slice(0, 300)}`); } catch (e) { new Notice("OKF 导出失败：" + safeError(e)); } } });
     this.setupIndexer();
     this.indexer.ensureLoaded().catch(() => { /* ignore */ });
     const sessPath = this.pluginDataPath("sessions.json");
@@ -5763,4 +5774,5 @@ module.exports.estimateComplexity = estimateComplexity;
 module.exports.ToolPolicy = ToolPolicy;
 module.exports.TaskPlanner = TaskPlanner;
 module.exports.AgentRuntimeCore = AgentRuntimeCore;
+module.exports.KuAgentRuntime = KuAgentRuntime;
 module.exports.MultiAgentOrchestrator = MultiAgentOrchestrator;

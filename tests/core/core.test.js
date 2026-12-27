@@ -60,6 +60,8 @@ x-personal:
   const bundle = KM.buildOkfBundle([rec]);
   assert.equal(bundle.ok, true);
   assert.equal(bundle.manifest.entry_count, 1);
+  assert.equal(bundle.manifest.entries[0].path, "03-Wiki/Decisions/单库决策.md", "bundle must preserve source path");
+  assert.equal(bundle.markdown[0].path, "03-Wiki/Decisions/单库决策.md");
   assert.equal(JSON.parse(bundle.jsonl.trim()).title, "单库决策");
 
   const bad = KM.validateKnowledgeRecord({ type: "Alien", sources: [{ resource: "naked" }] }, { strictProject: true });
