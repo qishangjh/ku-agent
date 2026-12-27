@@ -2101,6 +2101,33 @@ const dueEntries = (entries, now) => entries.filter((e) => e.nextReview <= now).
 function markReviewed(entry, now) { entry.reviews++; entry.lastReviewed = now; entry.nextReview = now + intervalDays(entry.reviews) * DAY_MS; }
 function markForgotten(entry, now) { entry.reviews = 0; entry.lastReviewed = now; entry.nextReview = now + DAY_MS; }
 const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
+// 记忆落盘防硬截断：超长时优先在句末标点/分句处收尾，其次在词边界收尾，避免把结论切在半个词上。
+const MEMORY_SENTENCE_END_RE = /[。！？；!?;」』）)\]]/;
+const safeMemoryClip = (s, n) => {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  if (t.length <= n) return t;
+  const head = t.slice(0, n), floor = Math.floor(n * 0.5);
+  let cut = -1;
+  for (let i = head.length - 1; i >= floor; i--) if (MEMORY_SENTENCE_END_RE.test(head[i])) { cut = i + 1; break; }
+  if (cut < 0) for (let i = head.length - 1; i >= floor; i--) if (/[\s，,、：:]/.test(head[i])) { cut = i; break; }
+  if (cut < 0) cut = n; // 无任何标点/空格边界（如连续英文长 token）：保留旧版硬切行为，不退化成 1 字符
+  return t.slice(0, cut).trimEnd() + "…";
+};
+// 插件认识的 14 个行内注释键；用户手加的其它键在整文件重渲染时必须保留，不能静默丢弃。
+const KNOWN_MEMORY_META_KEYS = new Set(["id", "created", "reviews", "due", "strength", "pinned", "confidence", "reviewed", "used", "importance", "source", "tags", "updated", "status"]);
+function extraMemoryMeta(existingText) {
+  const extra = new Map();
+  for (const raw of String(existingText ?? "").split(/\r?\n/)) {
+    const mm = /\s*-\s+.+?\s*<!--\s*(id=.*?)\s*-->\s*$/.exec(raw);
+    if (!mm) continue;
+    const pairs = mm[1].split(/\s+·\s+/);
+    const id = pairs[0] && pairs[0].startsWith("id=") ? pairs[0].slice(3).trim() : "";
+    if (!/^mf_[A-Za-z0-9_]+$/.test(id)) continue;
+    const unknown = pairs.filter((p) => { const eq = p.indexOf("="); return eq > 0 && !KNOWN_MEMORY_META_KEYS.has(p.slice(0, eq).trim()); }).map((p) => p.trim());
+    if (unknown.length) extra.set(id, unknown);
+  }
+  return extra;
+}
 function normalizeMemorySessions(arr) {
   if (!Array.isArray(arr)) throw new Error("memory sessions must be an array");
   return arr.filter((e) => e && typeof e.session === "string" && e.session).map((e) => ({
@@ -2151,13 +2178,13 @@ function mergeMemorySessions(current, incoming) {
 }
 function memoryFactId() { return "mf_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8); }
 function upsertMemoryFact(facts, input, now = Date.now()) {
-  const content = clip(input && input.content, 500);
+  const content = safeMemoryClip(input && input.content, 500);
   if (!content) throw new Error("memory content is required");
   const category = clip(input.category || "general", 32);
   const key = (v) => String(v || "").toLowerCase().replace(/[\s\p{P}]+/gu, "");
   const old = facts.find((f) => f.status === "active" && f.category === category && key(f.content) === key(content));
-  if (old) { old.content = content; old.updated = now; old.source = clip(input.source || old.source, 240); old.confidence = clamp(num(input.confidence, old.confidence), 0, 1); old.importance = clamp(num(input.importance, old.importance), 1, 5); old.pinned = input.pinned === true || old.pinned; return old; }
-  const fact = { id: memoryFactId(), category, content, source: clip(input.source || "", 240), confidence: clamp(num(input.confidence, 0.8), 0, 1), importance: clamp(num(input.importance, 3), 1, 5), created: now, updated: now, lastUsedAt: 0, status: "active", pinned: input.pinned === true, tags: Array.isArray(input.tags) ? input.tags.filter((x) => typeof x === "string").slice(0, 12) : [] };
+  if (old) { old.content = content; old.updated = now; old.source = clip(input.source || old.source || "对话自动沉淀", 240); old.confidence = clamp(num(input.confidence, old.confidence), 0, 1); old.importance = clamp(num(input.importance, old.importance), 1, 5); old.pinned = input.pinned === true || old.pinned; return old; }
+  const fact = { id: memoryFactId(), category, content, source: clip(input.source || "对话自动沉淀", 240), confidence: clamp(num(input.confidence, 0.8), 0, 1), importance: clamp(num(input.importance, 3), 1, 5), created: now, updated: now, lastUsedAt: 0, status: "active", pinned: input.pinned === true, tags: Array.isArray(input.tags) ? input.tags.filter((x) => typeof x === "string").slice(0, 12) : [] };
   facts.push(fact); return fact;
 }
 function searchMemoryFacts(facts, query, limit = 5) {
@@ -2262,7 +2289,7 @@ function memoryEntryTags(fact) {
   base.unshift(`记忆/${memoryTypeOf(fact.category)}`);
   return [...new Set(base)].slice(0, 12);
 }
-function renderMemoryNote(facts, type, now = Date.now()) {
+function renderMemoryNote(facts, type, now = Date.now(), existingText = "") {
   const t = memoryTypeOf(type);
   const tgt = memoryTarget(t);
   const lines = ["---",
@@ -2294,6 +2321,7 @@ function renderMemoryNote(facts, type, now = Date.now()) {
     "> 删掉一行 = 忘掉这条；改这行文字 = 就地修正。请勿手改注释里的 `id`。",
     "> `status` 由人工维护：机器只写 draft，人工审过再改 stable（见 `AGENTS.md` 第三节）。", ""];
   const active = (facts || []).filter((f) => f && f.status === "active");
+  const extra = extraMemoryMeta(existingText);
   if (!active.length) lines.push("（还没有记录。聊天时说一句「记住：……」即可写入，或让 AI 在每轮对话后自动沉淀结论。）", "");
   for (const f of active) {
     const meta = [`id=${f.id}`, `created=${fmtDate(f.created || f.updated || now)}`];
@@ -2306,11 +2334,12 @@ function renderMemoryNote(facts, type, now = Date.now()) {
     if (num(f.lastReviewed, 0)) meta.push(`reviewed=${fmtDate(f.lastReviewed)}`);
     if (num(f.lastUsedAt, 0)) meta.push(`used=${fmtDate(f.lastUsedAt)}`);
     if (f.importance !== undefined) meta.push(`importance=${clamp(num(f.importance, 3), 1, 5)}/5`);
-    if (f.source) meta.push(`source=${String(f.source).replace(/-->|--/g, "-")}`);
+    meta.push(`source=${String(f.source || "对话自动沉淀").replace(/-->|--/g, "-")}`);
     const tg = memoryEntryTags(f);
     if (tg.length) meta.push(`tags=${tg.join(",")}`);
     if (f.updated && f.updated !== f.created) meta.push(`updated=${fmtDate(f.updated)}`);
-    lines.push(`- ${clip(f.content, 500)} <!-- ${meta.join(" · ")} -->`, "");
+    for (const kv of extra.get(f.id) || []) if (!meta.some((m) => m.split("=")[0] === kv.split("=")[0])) meta.push(kv);
+    lines.push(`- ${safeMemoryClip(f.content, 500)} <!-- ${meta.join(" · ")} -->`, "");
   }
   const gone = (facts || []).filter((f) => f && f.status === "deleted");
   if (gone.length) {
@@ -2461,13 +2490,13 @@ function parseConclusions(text) {
   const out = [];
   for (const x of arr) {
     if (!x || typeof x !== "object" || Array.isArray(x)) continue;
-    const statement = clip(x.statement || x.content || x.结论 || x.结论句, 160);
+    const statement = safeMemoryClip(x.statement || x.content || x.结论 || x.结论句, 160);
     if (!statement) continue;
     out.push({
       statement,
       type: memoryTypeOf(x.type || x.memory_type || x.category),
       evidence: clip(x.evidence || x.依据 || x.quote || "", 80),
-      source: clip(x.source || x.来源 || "", 120),
+      source: clip(x.source || x.来源 || "对话自动沉淀", 120),
       confidence: clamp(num(toFloat(x.confidence), 0.8), 0, 1),
       importance: clamp(num(toInt(x.importance), 3), 1, 5),
       supersedes: typeof x.supersedes === "string" && /^mf_[A-Za-z0-9_]+$/.test(x.supersedes) ? x.supersedes : "",
@@ -2481,7 +2510,7 @@ function toFloat(v) { const n = Number(String(v ?? "").trim()); return Number.is
 function memoryConclusionPrompt(lang, drafts) {
   const have = (drafts || []).slice(0, 40).map((f) => `- [${f.category}] ${clip(f.content, 80)}`).join("\n");
   return lang === "zh"
-    ? `你是记忆沉淀器。从下面这轮对话里抽取 0-3 条**值得长期记住的结论**，只输出 JSON 数组，不要解释、不要代码块。\n每条字段：\n  statement: 一句话中文结论，自带主语，离开本轮对话也能读懂（≤160 字）\n  type: 偏好|事实|决定|经验|目标（只能取其一）\n  evidence: 支撑它的原话摘录（≤80 字，必须是被引号包住的原文片段）\n  source: 来源简述（如 "用户 2026-12-24 明确说明"）\n  confidence: 0-1 小数\n  importance: 1-5 整数\n  supersedes: 若否定了下列已有记忆，填那条的 id；否则空字符串\n要求：\n- 不保存临时状态、一次性任务细节、猜测\n- 绝不保存任何密钥 / token / 密码 / 凭据，遇到就跳过\n- 与已有记忆重复就跳过（返回空数组完全可以）\n- 用户随口一提、未确认的偏好一律不存\n已有记忆：\n${have || "（无）"}`
+    ? `你是记忆沉淀器。从下面这轮对话里抽取 0-3 条**值得长期记住的结论**，只输出 JSON 数组，不要解释、不要代码块。\n每条字段：\n  statement: 一句话中文结论，自带主语，离开本轮对话也能读懂（≤160 字，以句号等句末标点收尾，不得截断在半个词）\n  type: 偏好|事实|决定|经验|目标（只能取其一）\n  evidence: 支撑它的原话摘录（≤80 字，必须是被引号包住的原文片段）\n  source: 来源简述（如 "用户 2026-12-24 明确说明"；无法确定时填 "对话自动沉淀"）\n  confidence: 0-1 小数\n  importance: 1-5 整数\n  supersedes: 若否定了下列已有记忆，填那条的 id；否则空字符串\n要求：\n- 不保存临时状态、一次性任务细节、猜测\n- 绝不保存任何密钥 / token / 密码 / 凭据，遇到就跳过\n- 与已有记忆重复就跳过（返回空数组完全可以）\n- 用户随口一提、未确认的偏好一律不存\n已有记忆：\n${have || "（无）"}`
     : `You are a memory distiller. From the turn below extract 0-3 durable conclusions and output ONLY a JSON array — no prose, no code fence.\nFields: statement (one self-contained sentence, ≤160 chars, readable without this chat), type (one of 偏好|事实|决定|经验|目标, i.e. preference | fact | decision | experience | goal — the file is named with the Chinese label), evidence (short verbatim quote, in the original wording), source (e.g. "user stated 2026-12-24"), confidence (0-1), importance (1-5), supersedes (id of an existing memory this contradicts, else "").\nRules: never store secrets / API keys / tokens / passwords — skip them; skip guesses and one-off task state; skip anything already covered by the list below (returning [] is fine); never store an offhand unconfirmed preference.\nExisting memories:\n${have || "(none)"}`;
 }
 
@@ -4850,10 +4879,10 @@ class KuAgentPlugin extends Plugin {
       const path = memoryFileForType(folder, t);
       const dir = path.slice(0, path.lastIndexOf("/"));
       if (dir && !this.app.vault.getAbstractFileByPath(dir)) { try { await this.app.vault.createFolder(dir); } catch (_) { /* exists */ } }
-      const next = renderMemoryNote(list, t, now);
       const file = this.app.vault.getAbstractFileByPath(path);
+      const cur = file instanceof TFile ? await this.app.vault.cachedRead(file) : "";
+      const next = renderMemoryNote(list, t, now, cur);
       if (file instanceof TFile) {
-        const cur = await this.app.vault.cachedRead(file);
         // 人工确认过的记忆文件机器不得覆写。判定只看 frontmatter 区，
         // 否则会命中正文里给人类看的说明句（里面就出现过 status: stable 字样）。
         const fmEnd = cur.indexOf("---", cur.indexOf("---") + 3);
