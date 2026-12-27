@@ -35,7 +35,20 @@
 2. **Add a provider** — in the plugin settings, create a chat profile with your base URL, API key and model ([examples](#-provider-recipes)).
 3. **Open the sidebar** — click the KU Agent ribbon icon. Ask something from your notes; answers arrive with citations.
 
-Enable semantic search by configuring an OpenAI-compatible embeddings endpoint once — the index builds itself in the background on first run.
+Enable semantic search by configuring an OpenAI-compatible embeddings endpoint once — the index builds itself in the background on first run. Offline BM25 hybrid retrieval works without any embedding API.
+
+## 🧠 Core v2 · Shared Knowledge & Memory for External AI Clients
+
+The vault's Markdown + OKF files stay the single source of truth. A zero-dependency `server/` exposes them to Codex, OpenCode, Claude Code and other clients via MCP or a localhost REST gateway:
+
+```bash
+node server/cli.js status --vault D:/KL
+node server/cli.js search --vault D:/KL --q "your question"
+node server/cli.js mcp --vault D:/KL                    # stdio MCP (read-only by default)
+KU_GATEWAY_TOKEN=... node server/cli.js gateway --vault D:/KL --port 8765
+```
+
+See [docs/CORE-ARCHITECTURE.md](docs/CORE-ARCHITECTURE.md) and [server/ku-agent.config.example.json](server/ku-agent.config.example.json) for tool list, client config snippets and routing rules. No API keys are bundled.
 
 ## 📸 Screenshots
 

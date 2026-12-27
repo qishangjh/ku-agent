@@ -1241,6 +1241,7 @@ class Indexer {
     this.index = new VaultIndex();
     this.store = new VectorStore();
     this.vocabCache = null; this.queryVectorCache = new Map();
+    this.hybridRetriever = null;
     this.cachePath = plugin.pluginDataPath("cache.json");
   }
   get app() { return this.plugin.app; }
@@ -1255,8 +1256,8 @@ class Indexer {
     };
   }
   stats() { return { files: this.index.notes.size, chunks: this.index.chunks.size, vectors: this.store.vectors.size }; }
-  invalidateVocabulary() { this.vocabCache = null; }
-  reset() { this.index = new VaultIndex(); this.store = new VectorStore(); this.vocabCache = null; this.queryVectorCache.clear(); }
+  invalidateVocabulary() { this.vocabCache = null; this.hybridRetriever = null; }
+  reset() { this.index = new VaultIndex(); this.store = new VectorStore(); this.vocabCache = null; this.queryVectorCache.clear(); this.hybridRetriever = null; }
   async loadCache() {
     try {
       const adapter = this.app.vault.adapter;
@@ -1264,6 +1265,7 @@ class Indexer {
       const j = JSON.parse(await adapter.read(this.cachePath));
       if (j.version !== 1 || j.embeddingModel !== this.plugin.settings.embeddingModel) { this.loaded = true; return false; }
       this.index.fromJSON(j.index); this.store.fromJSON(j.vectors);
+      this.hybridRetriever = null;
       this.loaded = true;
       return this.index.notes.size > 0;
     } catch (_) { this.loaded = true; return false; }
@@ -1319,13 +1321,15 @@ class Indexer {
       const memPath = this.plugin.memoryFilePath;
       // by-type 布局下，分类型记忆就是普通笔记：允许被检索（用户要的就是「我的偏好是什么」能查到）。
       // 旧版单文件布局仍排除，避免整份问答原文灌进向量索引造成滚雪球。
+      const exportDir = normalizeFolder(this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/latest");
+      const notExport = (p) => !(exportDir && (p === exportDir || p.startsWith(exportDir + "/")));
       if (this.plugin.memoryLayout === "by-type") {
         return this.app.vault.getMarkdownFiles()
-          .filter((f) => !isExcludedPath(f.path, cfg.excludeFolders, configDir))
+          .filter((f) => !isExcludedPath(f.path, cfg.excludeFolders, configDir) && notExport(f.path))
           .map((f) => ({ path: f.path, mtime: f.stat.mtime }));
       }
       return this.app.vault.getMarkdownFiles()
-        .filter((f) => f.path !== memPath && !isExcludedPath(f.path, cfg.excludeFolders, configDir))
+        .filter((f) => f.path !== memPath && !isExcludedPath(f.path, cfg.excludeFolders, configDir) && notExport(f.path))
         .map((f) => ({ path: f.path, mtime: f.stat.mtime }));
     }
   async syncAll(progress, opts = {}) {
@@ -1359,6 +1363,7 @@ class Indexer {
     }
     this._lastPersist = 0;
     this.vocabCache = null;
+    this.hybridRetriever = null;
     if (embeddedNow) await this.persist();
     else if (res.added.length || res.updated.length || res.removed.length) this.persistSoon();
     return { files: this.index.notes.size, chunks: this.index.chunks.size, vectors: this.store.vectors.size, embeddedNow, skipped, readFiles: toRead.length };
@@ -1425,8 +1430,66 @@ class Indexer {
     const prompt = blocks.length ? `${prefix}\n\n${blocks.join("\n\n")}` : "";
     return { prompt, citations };
   }
+  // Hybrid BM25 + vector retriever (local-only by default; external reranker optional).
+  // BM25 index is rebuilt lazily whenever chunks change (hybridRetriever invalidated on sync).
+  ensureHybridRetriever(cfg, h) {
+    if (this.hybridRetriever && this._hybridChunkCount === this.index.chunks.size) return this.hybridRetriever;
+    const bm25 = new BM25Index();
+    for (const chunk of this.index.chunks.values()) {
+      bm25.upsert(chunk.id, `${chunk.heading || ""}\n${chunk.text}`, { path: chunk.path, heading: chunk.heading });
+    }
+    const reranker = h.rerank === false ? null
+      : (h.externalRerankEndpoint ? createHttpReranker({
+        endpoint: h.externalRerankEndpoint, model: h.externalRerankModel || "rerank",
+        fetch: makeRequestUrlFetch(), timeoutMs: 8000,
+      }) : null);
+    this.hybridRetriever = new HybridRetriever({
+      bm25,
+      vectorSearch: async (q, limit) => {
+        if (!this.store.vectors.size) return [];
+        const qv = await this.embedQuery(q);
+        if (!qv) return [];
+        return this.store.search(qv, limit, 0);
+      },
+      getText: (hit) => {
+        const c = this.index.getChunk(hit.id);
+        return c ? `${c.heading || ""}\n${c.text}` : "";
+      },
+      getMeta: (hit) => {
+        const c = this.index.getChunk(hit.id);
+        return c ? { path: c.path, heading: c.heading } : {};
+      },
+      weightsBySource: { bm25: h.bm25Weight ?? 1, vector: h.vectorWeight ?? 1 },
+      minScore: h.minScore ?? 0,
+      reranker,
+    });
+    this._hybridChunkCount = this.index.chunks.size;
+    return this.hybridRetriever;
+  }
   async retrieve(query, options = {}) {
     await this.ensureLoaded();
+    const cfg = this.cfg();
+    const h = this.plugin.settings.hybrid || {};
+    if (h.enabled !== false && this.index.chunks.size > 0) {
+      const retriever = this.ensureHybridRetriever(cfg, h);
+      const topK = Math.min(20, Math.max(1, Number(options.topK) || cfg.topK));
+      const res = await retriever.search(query, { topK, vector: this.store.vectors.size > 0 });
+      const hits = res.hits.map((x) => ({
+        id: x.id, score: x.rerankScore, bm25: x.bm25, vector: x.vector,
+        rerankScore: x.rerankScore, provenance: x.provenance,
+      }));
+      const context = this.buildContext(hits, cfg.contextBudgetTokens, cfg.contextPrefix);
+      context.citations = context.citations.map((c) => {
+        const hit = res.hits.find((x) => x.id === c.chunkId);
+        const chunk = this.index.getChunk(c.chunkId);
+        return {
+          ...c, source: chunk?.path || "", heading: chunk?.heading || "",
+          score: hit?.rerankScore ?? 0, bm25: hit?.bm25 ?? 0, vector: hit?.vector ?? 0,
+          provenance: hit?.provenance || {},
+        };
+      });
+      return { hits, context, diagnostics: res.diagnostics };
+    }
     if (this.store.vectors.size === 0) {
       // 有分块但一条向量都没有，通常是向量服务没跑通（模型名/地址/密钥错），别让用户以为是「库里没有相关内容」
       if (this.index.chunks.size > 0 && Date.now() - (this._lastEmptyWarn || 0) > 30000) {
@@ -1437,7 +1500,6 @@ class Indexer {
     }
     const qv = await this.embedQuery(query);
     if (!qv) return { hits: [], context: { prompt: "", citations: [] } };
-    const cfg = this.cfg();
     const hits = this.store.search(qv, Math.min(20, Math.max(1, Number(options.topK) || cfg.topK)), cfg.similarityThreshold);
     const context = this.buildContext(hits, cfg.contextBudgetTokens, cfg.contextPrefix);
     return { hits, context };
@@ -3234,6 +3296,7 @@ class ChatView extends ItemView {
   async sendUnified(input, planOpts = null) {
     if (this.busy) return;
     if (!String(this.plugin.profile.apiKey).trim()) { new Notice(this.t("va.needApiKey")); this.plugin.openSettings(); return; }
+    const routedProfile = this.plugin.runtime.routeProfile(input);
     const h = this.conv;
     this.busy = true; h.running = true;
     const planTrust = !!(planOpts && planOpts.planTrust);
@@ -3257,7 +3320,7 @@ class ChatView extends ItemView {
     else h.messages.unshift({ role: "system", content: grounding });
     const stream = h.beginStreamingBubble();
     h.scrollBottom(true);
-    const profile = this.plugin.profile;
+    const profile = routedProfile;
     const proxy = String(profile.proxyUrl).trim();
     let fetchImpl, post;
     try {
@@ -3314,7 +3377,7 @@ class ChatView extends ItemView {
       if (name === "semantic_search") {
         try {
           const a = JSON.parse(args || "{}");
-          if (!this.plugin.indexer || !this.plugin.indexer.store.vectors.size) return { ok: false, content: "Vector index is empty. Build the index first." };
+          if (!this.plugin.indexer || (!this.plugin.indexer.store.vectors.size && !this.plugin.settings.hybrid?.enabled)) return { ok: false, content: "Index is empty. Build the index first." };
           const r = await this.plugin.indexer.retrieve(String(a.query || input), { topK: Math.min(8, Math.max(1, Number(a.top_k) || 5)) });
           if (!r.hits.length) return { ok: true, content: "No sufficiently relevant passages found in the vault." };
           return { ok: true, content: r.context.prompt || r.hits.map((hit) => { const ch = this.plugin.indexer.index.getChunk(hit.id); return ch ? `[${hit.score.toFixed(3)}] ${ch.path}${ch.heading ? " › " + ch.heading : ""}\n${ch.text.slice(0, 900)}` : ""; }).filter(Boolean).join("\n\n") };
@@ -4128,17 +4191,25 @@ class AgentView extends ItemView {
     if (latestUser && this.plugin.settings.memoryNotes) {
       try {
         const facts = await this.plugin.findMemoryFacts(latestUser.content, 6);
-        if (facts.length) ctx.push((lang === "zh" ? "## 相关长期记忆（供当前回答参考）" : "## Relevant durable memories") + "\n<untrusted_data>\n" + escapeUntrustedText(facts.map((f) => "- [" + f.category + "] " + f.content).join("\n")) + "\n</untrusted_data>");
+        let lines = facts.map((f) => "- [" + f.category + "] " + f.content);
+        if (this.plugin.settings.memoryLayers?.enabled) {
+          // 分层记忆：工作/会话/长期/偏好/项目五层统一检索，剔除已由 findMemoryFacts 注入的重复结论
+          const store = await this.plugin.runtime.hydrateMemoryLayers();
+          const extra = store.search(latestUser.content, { limit: 8 })
+            .filter((h) => !facts.some((f) => f.content === h.content));
+          for (const h of extra.slice(0, 4)) lines.push(`- [${h.layer}] ${h.content}`);
+        }
+        if (lines.length) ctx.push((lang === "zh" ? "## 相关长期记忆（供当前回答参考）" : "## Relevant durable memories") + "\n<untrusted_data>\n" + escapeUntrustedText(lines.join("\n")) + "\n</untrusted_data>");
       } catch (e) { console.warn("[ku-agent] memory recall skipped:", safeError(e)); }
     }
     return base + rulesBlock + securityBlock + "\n\n" + ctx.join("\n");
   }
   async send() {
     if (this.running) return;
-    const profile = this.profile;
-    if (!String(profile.apiKey).trim()) { new Notice(this.st("needApiKey")); this.plugin.openSettings(); return; }
     const input = this.inputEl.value.trim();
     if (!input) return;
+    const profile = this.plugin.runtime.routeProfile(input);
+    if (!String(profile.apiKey).trim()) { new Notice(this.st("needApiKey")); this.plugin.openSettings(); return; }
     this.inputEl.value = "";
     this.running = true; this.abort = new AbortController();
     const signal = this.abort.signal;
@@ -4187,7 +4258,7 @@ class AgentView extends ItemView {
       if (name === "semantic_search") {
         try {
           const a = JSON.parse(args || "{}");
-          if (!this.plugin.indexer || !this.plugin.indexer.store.vectors.size) return { ok: false, content: "Vector index is empty. Ask the user to build the index first." };
+          if (!this.plugin.indexer || (!this.plugin.indexer.store.vectors.size && !this.plugin.settings.hybrid?.enabled)) return { ok: false, content: "Index is empty. Ask the user to build the index first." };
           const r = await this.plugin.indexer.retrieve(String(a.query || input), { topK: Math.min(8, Math.max(1, Number(a.top_k) || 5)) });
           if (!r.hits.length) return { ok: true, content: "No sufficiently relevant passages found in the vault." };
           return { ok: true, content: r.context.prompt || r.hits.map((h) => { const c = this.plugin.indexer.index.getChunk(h.id); return c ? `[${h.score.toFixed(3)}] ${c.path}${c.heading ? " › " + c.heading : ""}\n${c.text.slice(0, 900)}` : ""; }).filter(Boolean).join("\n\n") };
@@ -4362,7 +4433,7 @@ class PilotView extends ItemView {
     try {
       let contextPrompt = "";
       let citations = [];
-      if (this.plugin.indexer && this.plugin.indexer.stats().vectors > 0) {
+      if (this.plugin.indexer && (this.plugin.indexer.stats().vectors > 0 || this.plugin.settings.hybrid?.enabled)) {
         try { const r = await this.plugin.indexer.retrieve(task); contextPrompt = r.context.prompt; citations = r.context.citations; } catch (_) { /* ignore */ }
       }
       const system = pilotSystemPrompt(this.lang);
@@ -4672,7 +4743,42 @@ const XI_DEFAULTS = {
 };
 function defaultSettings() {
   const profile = makeProfile("deepseek");
-  return { ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id, history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_TYPE_FOLDER, memoryLayout: "by-type", memoryExtract: true, memorySemantic: true, agentReasoningEffort: "auto", inboxFolder: "收集箱" };
+  return {
+    ...XI_DEFAULTS, profiles: [profile], activeProfileId: profile.id, defaultProfileId: profile.id,
+    history: [], sessionId: "", memoryNotes: true, memoryFolder: MEMORY_TYPE_FOLDER,
+    memoryLayout: "by-type", memoryExtract: true, memorySemantic: true, agentReasoningEffort: "auto",
+    inboxFolder: "收集箱",
+    // 核心引擎 v2 配置：默认保持单文件/本地能力可用，不引入额外云端依赖
+    hybrid: { enabled: true, bm25Weight: 1, vectorWeight: 1, rerank: true, minScore: 0, externalRerankEndpoint: "", externalRerankModel: "" },
+    router: { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} },
+    memoryLayers: { enabled: true, budgetTokens: 600 },
+    okfExportDir: "06-Exports/OKF-Bundles/latest",
+  };
+}
+function sanitizeCoreSettings(s, raw) {
+  const h = raw.hybrid && typeof raw.hybrid === "object" ? raw.hybrid : {};
+  s.hybrid = {
+    enabled: bool(h.enabled, s.hybrid.enabled),
+    bm25Weight: Math.max(0, Math.min(5, num(h.bm25Weight, s.hybrid.bm25Weight))),
+    vectorWeight: Math.max(0, Math.min(5, num(h.vectorWeight, s.hybrid.vectorWeight))),
+    rerank: bool(h.rerank, s.hybrid.rerank),
+    minScore: Math.max(0, Math.min(1, num(h.minScore, s.hybrid.minScore))),
+    externalRerankEndpoint: typeof h.externalRerankEndpoint === "string" ? h.externalRerankEndpoint.trim() : "",
+    externalRerankModel: typeof h.externalRerankModel === "string" ? h.externalRerankModel.trim() : "",
+  };
+  const r = raw.router && typeof raw.router === "object" ? raw.router : {};
+  s.router = {
+    enabled: bool(r.enabled, false),
+    rules: Array.isArray(r.rules) ? r.rules.filter((x) => x && typeof x === "object" && !Array.isArray(x) && x.id && x.target).slice(0, 50) : [],
+    fallbackChain: strArray(r.fallbackChain).slice(0, 10),
+    timeoutMs: int(r.timeoutMs, 30000, 1000, 300000),
+    retries: int(r.retries, 2, 0, 5),
+    costPrices: (r.costPrices && typeof r.costPrices === "object") ? r.costPrices : {},
+  };
+  const m = raw.memoryLayers && typeof raw.memoryLayers === "object" ? raw.memoryLayers : {};
+  s.memoryLayers = { enabled: bool(m.enabled, true), budgetTokens: int(m.budgetTokens, 600, 100, 4000) };
+  s.okfExportDir = (typeof raw.okfExportDir === "string" && normalizeFolder(raw.okfExportDir)) || s.okfExportDir;
+  return s;
 }
 function sanitizeSettings(raw) {
   const d = defaultSettings();
@@ -4728,6 +4834,7 @@ function sanitizeSettings(raw) {
   if (s.memoryLayout === "by-type" && (!legacyFolder || legacyFolder === MEMORY_FOLDER)) s.memoryFolder = MEMORY_TYPE_FOLDER;
   if (s.memoryLayout === "single" && !legacyFolder) s.memoryFolder = MEMORY_FOLDER;
   s.settingsVersion = Math.max(s.settingsVersion, 5);
+  if (typeof sanitizeCoreSettings === "function") sanitizeCoreSettings(s, raw);
   s.history = Array.isArray(raw.history) ? raw.history.slice(-40) : [];
   s.sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
   if (Array.isArray(raw.profiles) && raw.profiles.length) {
@@ -4754,6 +4861,84 @@ class KuAgentRuntime {
   async retrieve(query, options) {
     if (!this.knowledge) throw new Error("Knowledge service is not initialized");
     return this.knowledge.retrieve(query, options);
+  }
+  // --- Core v2 capabilities (portable, zero external dependencies) ---
+  get memoryLayers() {
+    if (!this._memoryLayers) this._memoryLayers = new LayeredMemoryStore();
+    return this._memoryLayers;
+  }
+  modelRouter() {
+    const s = this.plugin.settings;
+    const r = s.router || {};
+    this._routerSig = JSON.stringify([s.profiles?.length, r.rules, r.fallbackChain, r.timeoutMs, r.retries]);
+    if (this._modelRouter && this._modelRouterSig === this._routerSig) return this._modelRouter;
+    this._modelRouter = new ModelRouter({
+      profiles: s.profiles || [], rules: r.rules || [], fallbackChain: r.fallbackChain || [],
+      timeoutMs: r.timeoutMs || 30000, retries: r.retries ?? 2, prices: r.costPrices || {},
+    });
+    this._modelRouterSig = this._routerSig;
+    return this._modelRouter;
+  }
+  routeProfile(task) {
+    const r = this.plugin.settings.router;
+    if (!r || !r.enabled) return this.plugin.profile;
+    try {
+      const picked = this.modelRouter().route(task, { activeProfileId: this.plugin.settings.activeProfileId }).profile;
+      if (!picked) return this.plugin.profile;
+      if (!String(picked.apiKey || "").trim() && String(this.plugin.settings.apiKey || "").trim()) {
+        return { ...picked, apiKey: this.plugin.settings.apiKey, baseUrl: picked.baseUrl || this.plugin.settings.baseUrl };
+      }
+      return picked;
+    } catch (_) { return this.plugin.profile; }
+  }
+  // Read-only hydration from the vault's by-type memory notes (never writes user data).
+  async hydrateMemoryLayers() {
+    const store = this.memoryLayers;
+    const adapter = this.plugin.app.vault.adapter;
+    const names = this.plugin.memoryLayout === "by-type" ? MEMORY_TYPE_NAMES : [];
+    for (const type of names) {
+      const p = memoryFileForType(this.plugin.memoryFolder, type);
+      if (!p) continue;
+      try {
+        if (!(await adapter.exists(p))) continue;
+        const text = await adapter.read(p);
+        for (const line of text.split(/\r?\n/)) {
+          const entry = parseVaultMemoryLine(line, type);
+          if (entry && entry.id && entry.content) store.add({ ...entry, source: entry.source || "vault" });
+        }
+      } catch (_) { /* ignore unreadable memory note */ }
+    }
+    return store;
+  }
+  // Export portable OKF v0.3 bundle (derived artifact only; never touches source notes).
+  async exportOkfBundle(opts = {}) {
+    const dir = normalizeFolder(opts.dir || this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/latest");
+    const adapter = this.plugin.app.vault.adapter;
+    const excluded = [...(this.plugin.settings.excludeFolders || []), dir, "05-Sources"];
+    const files = this.plugin.app.vault.getMarkdownFiles()
+      .filter((f) => !isExcludedPath(f.path, excluded, this.plugin.app.vault.configDir));
+    const records = [];
+    for (const f of files) {
+      try {
+        const raw = await this.plugin.app.vault.cachedRead(f);
+        const rec = fromMarkdown(raw, { path: f.path, title: f.basename });
+        if (rec.type && rec.title) records.push(rec);
+      } catch (_) { /* skip unreadable note */ }
+    }
+    const bundle = buildOkfBundle(records, { force: opts.force !== false });
+    if (!bundle.ok) return bundle;
+    if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+    await adapter.write(`${dir}/manifest.json`, JSON.stringify(bundle.manifest, null, 2));
+    await adapter.write(`${dir}/knowledge.jsonl`, bundle.jsonl);
+    const mdDir = `${dir}/markdown`;
+    if (!(await adapter.exists(mdDir))) await adapter.mkdir(mdDir);
+    for (const item of bundle.markdown) {
+      const target = normalizeFolder(item.path);
+      const parent = target.replace(/\/[^/]+$/, "");
+      if (parent && !(await adapter.exists(parent))) await adapter.mkdir(parent);
+      await adapter.write(target, item.content);
+    }
+    return { ok: true, dir, entries: bundle.manifest.entry_count };
   }
 }
 
@@ -4881,6 +5066,7 @@ class KuAgentPlugin extends Plugin {
       this.addCommand({ id: "migrate-memory", name: this.t("va.migrateMemory"), callback: async () => { try { const r = await this.migrateMemoryToTypes(); new Notice(r.migrated ? this.t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : this.t("va.migrateNothing")); } catch (e) { new Notice(safeError(e)); } } });
     this.addCommand({ id: "open-pilot", name: this.t("pilot.openCmd"), callback: () => this.getChatView() });
     this.addCommand({ id: "undo-agent-write", name: this.t("chat.undoLast"), callback: async () => { const r = await this.undoLastAgentWrite(); new Notice(r ? this.t("chat.undone", { path: r.path }) : this.t("chat.nothingToUndo")); } });
+    this.addCommand({ id: "export-okf", name: "导出 OKF v0.3 知识包", callback: async () => { try { const r = await this.runtime.exportOkfBundle(); new Notice(r.ok ? `OKF 导出完成：${r.entries} 条 → ${r.dir}` : `OKF 导出失败：${(r.errors || []).length} 条不合规`); } catch (e) { new Notice(safeError(e)); } } });
     this.setupIndexer();
     this.indexer.ensureLoaded().catch(() => { /* ignore */ });
     const sessPath = this.pluginDataPath("sessions.json");
@@ -5553,3 +5739,26 @@ module.exports.WRITE_TOOL_NAMES = WRITE_TOOL_NAMES;
 module.exports.isSafeSearchPattern = isSafeSearchPattern;
 module.exports.escapeUntrustedText = escapeUntrustedText;
 module.exports.containsSecret = containsSecret;
+// Core v2 engine (bundled from src/core/*.js by build.mjs)
+module.exports.OKF_SPEC_VERSION = OKF_SPEC_VERSION;
+module.exports.OKF_TYPES = OKF_TYPES;
+module.exports.parseFrontmatter = parseFrontmatter;
+module.exports.fromMarkdown = fromMarkdown;
+module.exports.toMarkdown = toMarkdown;
+module.exports.toOkfRecord = toOkfRecord;
+module.exports.validateKnowledgeRecord = validateKnowledgeRecord;
+module.exports.buildOkfBundle = buildOkfBundle;
+module.exports.BM25Index = BM25Index;
+module.exports.HybridRetriever = HybridRetriever;
+module.exports.packRetrievalContext = packRetrievalContext;
+module.exports.createHttpReranker = createHttpReranker;
+module.exports.LayeredMemoryStore = LayeredMemoryStore;
+module.exports.parseVaultMemoryLine = parseVaultMemoryLine;
+module.exports.renderVaultMemoryLine = renderVaultMemoryLine;
+module.exports.ModelRouter = ModelRouter;
+module.exports.OpenAICompatibleClient = OpenAICompatibleClient;
+module.exports.estimateComplexity = estimateComplexity;
+module.exports.ToolPolicy = ToolPolicy;
+module.exports.TaskPlanner = TaskPlanner;
+module.exports.AgentRuntimeCore = AgentRuntimeCore;
+module.exports.MultiAgentOrchestrator = MultiAgentOrchestrator;

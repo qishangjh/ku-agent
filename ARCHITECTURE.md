@@ -1,4 +1,6 @@
-# KU Agent 架构（1.1.0，Memory 2.0）
+# KU Agent 架构（1.2.x，Memory 2.1 + Core v2）
+
+> 历史段落（1.1.0 基线）保留如下；2026-12-27 的真实基线见文末「Core v2」：`cache.json` 实际 `version: 1`，工具集 15 个，检索已升级为 BM25+向量混合，构建由 `build.mjs` 将 `src/core/*.js` 打包进单文件 `main.js`。
 
 原名 Vault Pilot，2026-12-21（1.0.0）起全面更名 **KU Agent**（助手人格名 **kuku**）：插件 `id`、目录名、视图类型 id、类名（`KuAgentPlugin/Runtime/SettingTab`）、console 前缀均已切到 `ku-agent`；升级时数据文件随目录迁移，无需重建索引。单一代码库，手写 CommonJS `main.js`（~4390 行，无构建步骤）。双端可用（requestUrl / vault.adapter / atob / Platform.isMobile）。
 
@@ -59,3 +61,12 @@ topK 8 / contextBudgetTokens 3500 / maxInputTokens / maxOutputTokens；profile�
 `buildSystemPrompt()` 拿最近一条用户消息 → `findMemoryFacts(query, 6)` → 命中的结论作为「## 相关长期记忆（供当前回答参考）」注入系统提示；同时提示里给出五类落点路径，模型可再调 `search_memory` 扩查。
 
 词面命中少于 2 条时走**语义兜底**：`indexer.retrieve()` 的结果只保留落在记忆文件（`memoryFileForType` 算出的路径集合）里的 chunk，再按行尾注释 `id=mf_*` 反查条目补齐——这样「问法」和「记忆用词」不同也不会漏（例：记的是「台账结案即删」，问的是「处理完的清单还要留着吗」）。整条链路**只读，绝不回写笔记**；设置项 `memorySemantic` 关掉后只走词面匹配，零额外开销。
+## Core v2（2026-12-27，实际基线）
+
+- **单文件构建升级**：`build.mjs` 先跑 `npm test` + 版本三方一致门禁，再按固定顺序把 `src/core/*.js`（去掉 Node 导出保护）与 `src/main.js` 拼成根目录 `main.js`，随后 `node --check` 双检。`src/core/` 五个零依赖模块同时供 Node 侧 MCP/Gateway/CLI `require`，算法不重复实现。
+- **实际数据格式**：`cache.json` payload 为 `{version:1, embeddingModel, index, vectors}`；工具集 15 个；仅 `VIEW_CHAT` 视图注册（其他视图类型常量保留）。
+- **混合检索**：`Indexer.retrieve` 默认走 `HybridRetriever`（BM25 + 可选向量 + RRF + 本地/HTTP Reranker），无 API Key 也能离线 BM25 检索；引用携带 `source/heading/bm25/vector/provenance`。设置 `hybrid.enabled: false` 可回退旧向量单路。
+- **分层记忆**：`KuAgentRuntime.memoryLayers` / `hydrateMemoryLayers()` 只读水合库内五类记忆笔记；`buildSystemPrompt` 去重后注入分层记忆；不改变原有一行结论与行尾注释格式。
+- **模型路由**：设置 `router.enabled` 后，`routeProfile(input)` 在 ChatView/AgentView 按复杂度与自定义规则选 profile，不改 `activeProfileId`。
+- **知识标准化**：命令「导出 OKF v0.3 知识包」经 `buildOkfBundle` 写 `manifest.json / knowledge.jsonl / markdown/`；导出目录自动被索引排除，避免回灌。
+- 详见 `docs/CORE-ARCHITECTURE.md`。

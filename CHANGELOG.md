@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Core v2 架构升级（2026-12-27）
+
+- 新增 `src/core/` 五个零依赖核心模块：`knowledge-model.js`（OKF v0.3 / Markdown / LLM Wiki 统一模型与 Bundle）、`hybrid-retrieval.js`（BM25 + 向量 + RRF + 本地/HTTP Reranker + 引用打包）、`memory-layers.js`（五层记忆 / 去重合并 / 冲突检测 / 上下文压缩）、`model-router.js`（复杂度路由 / 自定义规则 / 成本统计 / 超时重试 / 故障降级）、`agent-runtime.js`（DAG 规划 / 工具权限 / 状态机超时 / 多角色协作）。
+- `build.mjs` 将 core 模块打包进单文件 `main.js`，保持 Obsidian 桌面/Android 兼容与全部原有导出；新增 38 项核心与插件集成测试，全量 45/45 通过。
+- 插件检索默认启用混合检索：无 Embedding API 也可离线 BM25 检索，向量异常自动降级；引用补充 `source/heading/bm25/vector/provenance`。
+- 插件新增设置 `hybrid / router / memoryLayers / okfExportDir` 与命令「导出 OKF v0.3 知识包」；分层记忆只读水合注入，模型路由按 `router.rules` 生效。
+- 新增 `server/` 零依赖访问层：stdio MCP Server、本地 REST Memory Gateway（默认 127.0.0.1、只读、令牌从环境变量读取）、CLI 与配置示例；Codex / OpenCode / Claude Code 可共享同一份知识与记忆。
+- 文档：新增 `docs/CORE-ARCHITECTURE.md`，校正 `ARCHITECTURE.md` 的历史基线偏差。
+
 ## 1.2.0
 
 ### 记忆改为「按类型自动沉淀」

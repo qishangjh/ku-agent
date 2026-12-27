@@ -1,0 +1,29 @@
+{
+  "vault": "D:/KL",
+  "profiles": [
+    { "id": "deepseek-flash", "providerId": "deepseek", "model": "deepseek-flash", "baseUrl": "https://api.deepseek.com/v1", "apiKeyEnv": "DEEPSEEK_API_KEY" },
+    { "id": "deepseek-pro", "providerId": "deepseek", "model": "deepseek-v4-pro", "baseUrl": "https://api.deepseek.com/v1", "apiKeyEnv": "DEEPSEEK_API_KEY" },
+    { "id": "qwen-plus", "providerId": "qwen", "model": "qwen-plus", "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1", "apiKeyEnv": "DASHSCOPE_API_KEY" },
+    { "id": "local-ollama", "providerId": "custom", "model": "qwen2.5:7b", "baseUrl": "http://127.0.0.1:11434/v1", "apiKey": "" }
+  ],
+  "fallbackChain": ["qwen-plus", "deepseek-flash", "local-ollama"],
+  "rules": [
+    {
+      "id": "code-to-pro",
+      "priority": 10,
+      "when": { "contains": ["重构", "架构", "SQL", "refactor"] },
+      "target": { "profileId": "deepseek-pro" }
+    },
+    {
+      "id": "cheap-summary",
+      "priority": 5,
+      "when": { "contains": ["摘要", "总结", "summarize"] },
+      "target": { "profileId": "local-ollama" }
+    }
+  ],
+  "retrieval": {
+    "weightsBySource": { "bm25": 1, "vector": 1 },
+    "rerankEndpoint": "",
+    "rerankModel": "rerank"
+  }
+}

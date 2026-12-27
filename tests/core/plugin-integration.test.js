@@ -1,0 +1,79 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+// Minimal Obsidian host stubs so the bundled single-file plugin can be loaded in Node.
+const Module = require("node:module");
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === "obsidian") return {
+    Plugin: global.Plugin, Modal: global.Modal, ItemView: global.ItemView,
+    PluginSettingTab: global.PluginSettingTab, Notice: global.Notice, TFile: global.TFile,
+    Platform: global.Platform, requestUrl: global.requestUrl, MarkdownView: class {},
+    setIcon: () => {}, normalizePath: (p) => p,
+  };
+  return originalLoad.call(this, request, parent, isMain);
+};
+global.window = global;
+global.Plugin = class Plugin {};
+global.Modal = class Modal {};
+global.ItemView = class ItemView {};
+global.PluginSettingTab = class PluginSettingTab {};
+global.Notice = class Notice {};
+global.TFile = class TFile {};
+global.Platform = { isMobile: false };
+global.requestUrl = async () => ({ text: "", json: async () => ({}) });
+
+const plugin = require("../../main.js");
+
+test("bundled main.js exposes core v2 engine and preserves all v1 exports", () => {
+  for (const key of [
+    "STRINGS", "PROVIDERS", "defaultSettings", "sanitizeSettings", "Indexer", "VaultIndex",
+    "VectorStore", "VaultToolExecutor", "chunkNote", "safeError", "isDangerousWrite",
+    "OKF_SPEC_VERSION", "fromMarkdown", "toOkfRecord", "buildOkfBundle",
+    "BM25Index", "HybridRetriever", "LayeredMemoryStore", "ModelRouter",
+    "ToolPolicy", "TaskPlanner", "AgentRuntimeCore", "MultiAgentOrchestrator",
+  ]) assert.ok(plugin[key] !== undefined, `missing export ${key}`);
+});
+
+test("settings sanitization preserves core v2 defaults and custom rules", () => {
+  const s = plugin.sanitizeSettings({});
+  assert.equal(s.hybrid.enabled, true);
+  assert.equal(s.router.enabled, false);
+  assert.equal(s.memoryLayers.enabled, true);
+  const custom = plugin.sanitizeSettings({
+    hybrid: { enabled: true, bm25Weight: 2, vectorWeight: 0.5 },
+    router: { enabled: true, rules: [{ id: "r1", when: { contains: ["SQL"] }, target: { model: "deepseek-v4-pro" } }] },
+  });
+  assert.equal(custom.hybrid.bm25Weight, 2);
+  assert.equal(custom.router.rules.length, 1);
+});
+
+test("Indexer.retrieve works offline with BM25-only (no embedding API key)", async () => {
+  const settings = plugin.sanitizeSettings({});
+  const fakePlugin = {
+    settings,
+    pluginDataPath: (n) => `.obsidian/plugins/ku-agent/${n}`,
+    t: (k) => k,
+    transportCfg: () => ({ baseUrl: "", apiKey: "", chatModel: "deepseek-flash", embeddingModel: "embed" }),
+    lang: "zh",
+  };
+  const idx = Object.create(plugin.Indexer.prototype);
+  idx.plugin = fakePlugin;
+  idx.index = new plugin.VaultIndex();
+  idx.store = new plugin.VectorStore();
+  idx.vocabCache = null;
+  idx.queryVectorCache = new Map();
+  idx.hybridRetriever = null;
+  idx.loaded = true;
+  idx.ensureLoaded = async () => true;
+  idx.index.sync([
+    { path: "03-Wiki/混合检索.md", mtime: 1, content: "# 混合检索\nBM25 与向量结合，使用 RRF 融合排序，并保留来源引用。" },
+    { path: "02-Memory/Preferences/自动沉淀.md", mtime: 1, content: "# 偏好\n用户偏好本地离线运行，不强制依赖昂贵云端 API。" },
+  ], new Set(["03-Wiki/混合检索.md", "02-Memory/Preferences/自动沉淀.md"]));
+  const res = await idx.retrieve("混合检索 RRF 来源引用", { topK: 3 });
+  assert.equal(res.diagnostics.mode, "bm25-only");
+  assert.ok(res.hits.length >= 1);
+  assert.equal(res.hits[0].id, "03-Wiki/混合检索.md#" + res.hits[0].id.split("#")[1]);
+  assert.equal(res.context.citations[0].source, "03-Wiki/混合检索.md");
+  assert.ok(res.context.prompt.includes("混合检索"));
+});
