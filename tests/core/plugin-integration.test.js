@@ -127,3 +127,39 @@ test("runtime.exportOkfBundle writes nested markdown paths without root artifact
   assert.equal([...files.keys()].filter((k) => /^ku-[a-z0-9]+\.md$/.test(k)).length, 0, "no root-level uid.md artifact");
   assert.equal([...dirs].filter((k) => /^ku-[a-z0-9]+\.md$/.test(k)).length, 0, "no root-level uid.md directory");
 });
+
+test("compat: encodeVector handles large dimensions without call-stack overflow", () => {
+  for (const dim of [1536, 4096]) {
+    const vec = new Float32Array(dim);
+    for (let i = 0; i < dim; i++) vec[i] = (i % 100) / 100;
+    const decoded = plugin.decodeVector(plugin.encodeVector(vec));
+    assert.equal(decoded.length, dim);
+    for (let i = 0; i < dim; i += 97) assert.ok(Math.abs(decoded[i] - vec[i]) < 1e-6);
+  }
+});
+
+test("compat: withAbort releases immediately even when requestUrl ignores signal", async () => {
+  const ctrl = new AbortController();
+  const pending = plugin.withAbort(new Promise(() => {}), ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(pending, (e) => e.name === "AbortError");
+});
+
+test("compat: copyText falls back to execCommand when clipboard API is unavailable", async () => {
+  const originalClipboard = global.navigator.clipboard;
+  const originalDocument = global.document;
+  let copied = "";
+  global.navigator.clipboard = undefined;
+  global.document = {
+    createElement: () => ({ style: {}, select() {}, remove() {}, set value(v) { copied = v; } }),
+    body: { appendChild() {} },
+    execCommand: (cmd) => cmd === "copy",
+  };
+  try {
+    assert.equal(await plugin.copyText("偏好本地模型"), true);
+    assert.equal(copied, "偏好本地模型");
+  } finally {
+    global.navigator.clipboard = originalClipboard;
+    global.document = originalDocument;
+  }
+});

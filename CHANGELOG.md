@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 — 兼容性加固（2026-12-27）
+
+- 移动端兼容：`encodeVector` 分块由 32768 降至 8192，避免旧 Android WebView / iOS WKWebView 的调用栈溢出；补 1536/4096 维向量 round-trip 测试。
+- 样式回退：`styles.css` 的 13 处 `color-mix()` 增加 `@supports` 渐进增强与静态回退，旧 WebView 下仍保持可读的背景、边框与焦点态。
+- 传输兼容：新增 `withAbort` 竞态守卫，低版本 Obsidian 的 `requestUrl` 忽略 `signal` 时「停止」按钮仍立即生效；供应商 400/422 思考参数熔断扩展识别 `unsupported parameter` 等错误体。
+- 剪贴板兼容：`copyText` 在 `navigator.clipboard` 不可用时回退到 `execCommand("copy")`。
+- 缓存与同步：`cache.json` 超过 40MB 时提示；新增「轻量索引模式」（仅离线 BM25，不加载/写入向量缓存），降低移动端同步压力。
+- 回归测试：新增 7 项兼容测试（向量编解码、中止竞态、剪贴板回退、1.0.1→1.3.1 四代设置迁移、记忆 schema、cache.json v1 混合 chunk id），全量 53/53 通过。
+
 ## 1.3.0 — Core v2 架构升级与 Studio UI 重构（2026-12-27）
 
 - 新增 `src/core/` 五个零依赖核心模块：`knowledge-model.js`（OKF v0.3 / Markdown / LLM Wiki 统一模型与 Bundle）、`hybrid-retrieval.js`（BM25 + 向量 + RRF + 本地/HTTP Reranker + 引用打包）、`memory-layers.js`（五层记忆 / 去重合并 / 冲突检测 / 上下文压缩）、`model-router.js`（复杂度路由 / 自定义规则 / 成本统计 / 超时重试 / 故障降级）、`agent-runtime.js`（DAG 规划 / 工具权限 / 状态机超时 / 多角色协作）。

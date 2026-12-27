@@ -406,8 +406,8 @@ body.is-mobile .ku-switch input:checked + .ku-switch-track::after { transform: t
 .vp-root.vp-chatgpt {
   --ku-surface: var(--background-secondary);
   --ku-line: var(--background-modifier-border);
-  --ku-soft: color-mix(in srgb, var(--interactive-accent) 9%, var(--background-primary));
-  --ku-line-accent: color-mix(in srgb, var(--interactive-accent) 30%, var(--ku-line));
+  --ku-soft: var(--background-modifier-hover);
+  --ku-line-accent: var(--interactive-accent);
   --ku-r-xs: 7px;
   --ku-r-sm: 10px;
   --ku-r-md: 14px;
@@ -751,3 +751,24 @@ body.is-mobile .ku-switch input:checked + .ku-switch-track::after { transform: t
   .vp-root.vp-chatgpt .vp-overview-action { padding: 9px; min-height: 82px; }
 }
 
+
+/* ==== Compatibility: progressive enhancement for color-mix() (old Android WebView / Obsidian <1.5) ==== */
+@supports (color: color-mix(in srgb, red 10%, blue)) {
+  .vp-root.vp-chatgpt {
+    --ku-soft: color-mix(in srgb, var(--interactive-accent) 9%, var(--background-primary));
+    --ku-line-accent: color-mix(in srgb, var(--interactive-accent) 30%, var(--ku-line));
+  }
+}
+@supports not (color: color-mix(in srgb, red 10%, blue)) {
+  .ku-tag.is-success { border-color: var(--text-success); }
+  .ku-tag.is-accent { border-color: var(--interactive-accent); }
+  .ku-sim { border-color: var(--interactive-accent); }
+  .ku-input:focus, .ku-select:focus { outline-color: var(--interactive-accent); }
+  .vp-root.vp-chatgpt .vp-tab.is-active { box-shadow: 0 1px 4px var(--background-modifier-border); }
+  .vp-root.vp-chatgpt .vp-session-bar .vp-agent-name-switch::before { box-shadow: 0 0 0 3px var(--background-modifier-hover); }
+  .vp-root.vp-chatgpt .va-assistant-body mark { background: var(--background-modifier-hover); }
+  .vp-root.vp-chatgpt .vp-input-row:focus-within { box-shadow: 0 0 0 3px var(--background-modifier-hover); }
+  .vp-root.vp-chatgpt .vp-hero { box-shadow: 0 2px 10px var(--background-modifier-border); }
+  .vp-root.vp-chatgpt .vp-index-dot { box-shadow: 0 0 0 3px var(--background-modifier-hover); }
+  .vp-root.vp-chatgpt .vp-index-banner.is-warn .vp-index-dot { box-shadow: 0 0 0 3px var(--background-modifier-hover); }
+}

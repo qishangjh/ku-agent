@@ -1783,7 +1783,8 @@ function contentHash(r) {
 function encodeVector(vector) {
   const t = new Float32Array(vector);
   const e = new Uint8Array(t.buffer, t.byteOffset, t.byteLength);
-  let n = "", i = 32768;
+  // 8192 参数/次：兼容旧 Android WebView / iOS WKWebView 的 Function.apply 参数上限
+  let n = "", i = 8192;
   for (let s = 0; s < e.length; s += i) n += String.fromCharCode(...e.subarray(s, s + i));
   return btoa(n);
 }
@@ -1892,6 +1893,19 @@ function withTimeout(promise, ms, label) {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms);
     promise.then((v) => { window.clearTimeout(timer); resolve(v); }, (e) => { window.clearTimeout(timer); reject(e); });
+  });
+}
+// 低版本 Obsidian 的 requestUrl 可能忽略 signal：用竞态保证「停止」按钮立即生效，不等待底层请求超时
+function withAbort(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { const err = new Error("aborted"); err.name = "AbortError"; reject(err); };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
   });
 }
 // 错误文本脱敏：避免 API Key / Bearer / Authorization / JSON apiKey 出现在弹窗、日志与 history.jsonl
@@ -2357,9 +2371,9 @@ const authHeaders = (apiKey) => {
 async function postJson(url, headers, payload, timeoutMs, label, signal) {
   let resp;
   try {
-    resp = await withTimeout(
+    resp = await withAbort(withTimeout(
       requestUrl({ url, method: "POST", headers, body: JSON.stringify(payload), throw: false, ...(signal ? { signal } : {}) }),
-      timeoutMs, label);
+      timeoutMs, label), signal);
   } catch (e) {
     if (signal && signal.aborted) { const err = new Error("aborted"); err.name = "AbortError"; throw err; }
     throw new LlmError(safeError(e), 0);
@@ -2536,7 +2550,7 @@ async function chatCompletion(cfg, messages, tools, h) {
     const msg = safeError(e);
     const aborted = h.signal && h.signal.aborted;
     // 个别中转端点不认识 reasoning 参数：仅在此类 400/422 且尚无输出时去掉参数重发一次，并对本次 run 记住降级
-    if (/^HTTP (400|422)\b/.test(msg) && /reasoning_effort|thinking_budget|enable_thinking/i.test(msg) && cfg.reasoningEffort && !cfg.noReasoning && !hasOutput() && !aborted) {
+    if (/^HTTP (400|422)\b/.test(msg) && /reasoning_effort|thinking_budget|enable_thinking|unsupported parameter|unknown parameter|additional properties|not supported/i.test(msg) && cfg.reasoningEffort && !cfg.noReasoning && !hasOutput() && !aborted) {
       cfg.noReasoning = true;
       reset();
       try { await tryStream(include); return turn; } catch (e0) { cfg.noReasoning = false; throw e0; }
@@ -2674,7 +2688,7 @@ function makeFallbackPost(parentSignal) {
       parentSignal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const res = await withTimeout(requestUrl({ url, method: "POST", headers, body, throw: false, ...(ctrl.signal ? { signal: ctrl.signal } : {}) }), 120000, "request");
+      const res = await withAbort(withTimeout(requestUrl({ url, method: "POST", headers, body, throw: false, ...(ctrl.signal ? { signal: ctrl.signal } : {}) }), 120000, "request"), parentSignal);
       return { status: res.status, body: res.text };
     } catch (e) {
       if (parentSignal && parentSignal.aborted) { const err = new Error("aborted"); err.name = "AbortError"; throw err; }
@@ -2695,7 +2709,7 @@ function makeRequestUrlFetch(parentSignal) {
       parentSignal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const res = await withTimeout(requestUrl({ url, method: init.method || "POST", headers: init.headers, body: init.body, throw: false, ...(ctrl.signal ? { signal: ctrl.signal } : {}) }), 180000, "Model request");
+      const res = await withAbort(withTimeout(requestUrl({ url, method: init.method || "POST", headers: init.headers, body: init.body, throw: false, ...(ctrl.signal ? { signal: ctrl.signal } : {}) }), 180000, "Model request"), parentSignal);
       const text = res.text ?? "";
       let consumed = false;
       return {
@@ -2927,9 +2941,20 @@ class Indexer {
     try {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(this.cachePath))) { this.loaded = true; return false; }
+      if (typeof adapter.stat === "function") {
+        try {
+          const st = await adapter.stat(this.cachePath);
+          this.cacheBytes = st?.size || 0;
+          if (this.cacheBytes > 40 * 1024 * 1024 && Date.now() - (this._lastSizeWarn || 0) > 60000) {
+            this._lastSizeWarn = Date.now();
+            try { new Notice(this.plugin.lang === "zh" ? "向量缓存超过 40MB，可能影响移动端同步；可在「核心引擎」开启轻量索引模式。" : "Vector cache exceeds 40MB; consider lightweight index mode in Core settings.", 8000); } catch (_) { /* ignore */ }
+          }
+        } catch (_) { /* stat optional */ }
+      }
       const j = JSON.parse(await adapter.read(this.cachePath));
       if (j.version !== 1 || j.embeddingModel !== this.plugin.settings.embeddingModel) { this.loaded = true; return false; }
-      this.index.fromJSON(j.index); this.store.fromJSON(j.vectors);
+      this.index.fromJSON(j.index);
+      if (!this.plugin.settings.lightweightIndex) this.store.fromJSON(j.vectors);
       this.hybridRetriever = null;
       this.loaded = true;
       return this.index.notes.size > 0;
@@ -3013,8 +3038,8 @@ class Indexer {
     const res = this.index.sync(readNotes, allPaths);
     // sync 之后 index.chunks 即唯一真源：文本未变的块经复用池保留旧 id（向量直接可用），其余一律剪枝
     this.store.pruneTo(new Set(this.index.chunks.keys()));
-    // 补缺失向量
-    const missing = [...this.index.chunks.values()].filter((c) => !this.store.get(c.id));
+    // 补缺失向量（轻量模式仅维护离线 BM25 索引，不写向量缓存）
+    const missing = this.plugin.settings.lightweightIndex ? [] : [...this.index.chunks.values()].filter((c) => !this.store.get(c.id));
     let embeddedNow = 0, skipped = 0;
     const batch = Math.max(1, Math.min(64, cfg.embedBatchSize || 16));
     for (let i = 0; i < missing.length; i += batch) {
@@ -3138,7 +3163,7 @@ class Indexer {
     if (h.enabled !== false && this.index.chunks.size > 0) {
       const retriever = this.ensureHybridRetriever(cfg, h);
       const topK = Math.min(20, Math.max(1, Number(options.topK) || cfg.topK));
-      const res = await retriever.search(query, { topK, vector: this.store.vectors.size > 0 });
+      const res = await retriever.search(query, { topK, vector: !this.plugin.settings.lightweightIndex && this.store.vectors.size > 0 });
       const hits = res.hits.map((x) => ({
         id: x.id, score: x.rerankScore, bm25: x.bm25, vector: x.vector,
         rerankScore: x.rerankScore, provenance: x.provenance,
@@ -4550,7 +4575,24 @@ class SessionStore {
 }
 
 // ============================ clipboard & modals ============================
-async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch (_) { return false; } }
+async function copyText(text) {
+  try {
+    if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* fall through to legacy copy */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = String(text ?? "");
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  } catch (_) { return false; }
+}
 function addCopyButton(parent, getText, t) {
   const btn = parent.createEl("button", { cls: "vp-copy-btn" });
   setIcon(btn, "copy");
@@ -6654,6 +6696,13 @@ class KuAgentSettingTab extends PluginSettingTab {
     const ctext = callout.createDiv();
     ctext.createEl("strong", { text: L("不必为了检索去配置云端 Embedding", "No cloud Embedding needed for search") });
     ctext.createSpan({ text: L("BM25 本地关键词检索完全离线可用；向量服务不可用时自动降级，引用与得分不受影响。", "Local BM25 works fully offline; vector failures degrade gracefully with citations intact.") });
+    const lwRow = sec2.body.createDiv({ cls: "ku-row-control" });
+    lwRow.createSpan({ text: L("轻量索引模式（仅离线 BM25，不加载向量缓存）", "Lightweight index (offline BM25, skip vector cache)") });
+    this.kuSwitch(lwRow, !!s.lightweightIndex, async (v) => {
+      s.lightweightIndex = v;
+      this.plugin.indexer && this.plugin.indexer.invalidateVocabulary();
+      await save(); this.display();
+    });
     const wc = sec2.body.createDiv({ cls: "ku-weight-card" });
     const legend = wc.createDiv({ cls: "ku-weight-legend" });
     legend.createSpan({ text: L("融合权重", "Fusion weights") });
@@ -6888,6 +6937,7 @@ function defaultSettings() {
     router: { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} },
     memoryLayers: { enabled: true, budgetTokens: 600 },
     okfExportDir: "06-Exports/OKF-Bundles/core-v2",
+    lightweightIndex: false,
   };
 }
 function sanitizeCoreSettings(s, raw) {
@@ -6915,6 +6965,7 @@ function sanitizeCoreSettings(s, raw) {
   s.okfExportDir = (typeof raw.okfExportDir === "string" && normalizeFolder(raw.okfExportDir)) || s.okfExportDir;
   // 避免覆盖 12-24 由 Python 导出器生成的 latest 派生产物（含 index.md / log.md / memory/ 等）
   if (s.okfExportDir === "06-Exports/OKF-Bundles/latest") s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
+  s.lightweightIndex = bool(raw.lightweightIndex, false);
   return s;
 }
 function sanitizeSettings(raw) {
@@ -7865,6 +7916,8 @@ module.exports.maxOutputForModel = maxOutputForModel;
 module.exports.resolveSearch = resolveSearch;
 module.exports.nativeSearchFor = nativeSearchFor;
 module.exports.safeError = safeError;
+module.exports.withAbort = withAbort;
+module.exports.copyText = copyText;
 module.exports.isDangerousWrite = isDangerousWrite;
 module.exports.sanitizeMemoryContent = sanitizeMemoryContent;
 module.exports.wrapToolResult = wrapToolResult;
