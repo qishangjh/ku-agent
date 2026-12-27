@@ -4833,9 +4833,17 @@ class ChatView extends ItemView {
   renderWorkspace() {
     const root = this.bodyEl; root.addClass("is-workspace"); root.empty();
     const nav = root.createDiv({ cls: "vp-workspace-nav" });
-    const sections = ["overview", "process", "search", "integrate", "structure"];
-    for (const key of sections) {
-      const b = nav.createEl("button", { cls: "vp-workspace-tab" + (this.workspaceSection === key ? " is-active" : ""), text: this.t("workspace." + key) });
+    const sections = [
+      ["overview", "layout-grid"],
+      ["process", "file-pen-line"],
+      ["search", "search"],
+      ["integrate", "network"],
+      ["structure", "diagram-3"],
+    ];
+    for (const [key, icon] of sections) {
+      const b = nav.createEl("button", { cls: "vp-workspace-tab" + (this.workspaceSection === key ? " is-active" : "") });
+      const ic = b.createSpan({ cls: "vp-workspace-tab-icon" }); setIcon(ic, icon);
+      b.createSpan({ text: this.t("workspace." + key) });
       b.addEventListener("click", () => { this.workspaceSection = key; this.renderWorkspace(); });
     }
     const panel = root.createDiv({ cls: "vp-workspace-panel" });
@@ -5208,12 +5216,14 @@ class ChatView extends ItemView {
   renderIndexBanner(container) {
     const banner = container.createDiv({ cls: "vp-index-banner" });
     const idx = this.plugin.indexer;
+    const lead = banner.createSpan({ cls: "vp-index-dot" });
+    const text = banner.createSpan({ cls: "vp-index-text" });
     if (!idx || idx.store.vectors.size === 0) {
-      banner.addClass("is-warn"); banner.createSpan({ text: this.t("organize.index.empty") });
+      banner.addClass("is-warn"); lead.addClass("is-warn"); text.setText(this.t("organize.index.empty"));
     } else {
       const st = idx.stats();
-      banner.createSpan({ text: this.t("organize.index.stats", st) });
-      if (st.vectors < st.chunks) banner.createSpan({ cls: "vp-partial", text: " " + this.t("organize.index.partial", { n: st.chunks - st.vectors }) });
+      text.setText(this.t("organize.index.stats", st));
+      if (st.vectors < st.chunks) text.createSpan({ cls: "vp-partial", text: " " + this.t("organize.index.partial", { n: st.chunks - st.vectors }) });
     }
     const sync = banner.createEl("button", { cls: "vp-icon-btn" }); setIcon(sync, "refresh-cw"); sync.title = this.t("organize.index.sync");
     sync.addEventListener("click", async () => { sync.disabled = true; await this.plugin.rebuildIndex("event"); if (container.isConnected) this.render(); });
@@ -5230,38 +5240,70 @@ class ChatView extends ItemView {
   }
   renderWorkspaceOverview() {
     const c = this.bodyEl; c.empty();
-    const intro = c.createDiv({ cls: "vp-section" });
-    intro.createDiv({ cls: "vp-section-title", text: this.t("workspace.overview") });
-    intro.createDiv({ cls: "vp-section-hint", text: this.t("workspace.overview.hint") });
-    this.renderIndexBanner(c);
+    const L = (zh, en) => this.plugin.lang === "zh" ? zh : en;
     const idx = this.plugin.indexer;
     const stats = idx ? idx.stats() : { files: 0, chunks: 0, vectors: 0 };
     const coverage = stats.chunks > 0 ? Math.round(Math.min(1, stats.vectors / stats.chunks) * 100) : 0;
+
+    // 1. Hero: overview + live index status + circular actions
+    const hero = c.createDiv({ cls: "vp-hero" });
+    const heroText = hero.createDiv({ cls: "vp-hero-text" });
+    heroText.createDiv({ cls: "vp-hero-title", text: this.t("workspace.overview") });
+    heroText.createDiv({ cls: "vp-hero-hint", text: this.t("workspace.overview.hint") });
+    this.renderIndexBanner(hero).addClass("is-inline");
+
+    // 2. Stats: 2x2 rounded tiles with coverage bar
     const grid = c.createDiv({ cls: "vp-overview-grid" });
-    for (const [value, label] of [
-      [stats.files, this.t("workspace.stats.notes")],
-      [stats.chunks, this.t("workspace.stats.chunks")],
-      [stats.vectors, this.t("workspace.stats.vectors")],
-      [stats.chunks ? coverage + "%" : "—", this.t("workspace.stats.coverage")]
-    ]) {
+    const statItems = [
+      [stats.files, this.t("workspace.stats.notes"), "file-text", ""],
+      [stats.chunks, this.t("workspace.stats.chunks"), "layers", ""],
+      [stats.vectors, this.t("workspace.stats.vectors"), "sparkles", ""],
+      [stats.chunks ? coverage + "%" : "—", this.t("workspace.stats.coverage"), "gauge", stats.chunks ? coverage : 0],
+    ];
+    for (const [value, label, icon, pct] of statItems) {
       const card = grid.createDiv({ cls: "vp-stat-card" });
+      const head = card.createDiv({ cls: "vp-stat-head" });
+      const ic = head.createSpan({ cls: "vp-stat-icon" }); setIcon(ic, icon);
       card.createDiv({ cls: "vp-stat-value", text: String(value) });
       card.createDiv({ cls: "vp-stat-label", text: label });
+      if (pct !== "") {
+        const track = card.createDiv({ cls: "vp-stat-track" });
+        track.createDiv({ cls: "vp-stat-fill" }).style.width = Math.min(100, Math.max(0, pct)) + "%";
+      }
     }
-    const quick = this.section(c, this.t("workspace.quick"), "");
+
+    // 3. Quick entry: 2x2 rounded action cards
+    const quick = c.createDiv({ cls: "vp-section" });
+    quick.createDiv({ cls: "vp-section-title", text: this.t("workspace.quick") });
     const actions = quick.createDiv({ cls: "vp-overview-actions" });
-    for (const [key, icon] of [["process", "file-pen-line"], ["search", "search"], ["integrate", "network"]]) {
-      const label = this.t("workspace." + key);
+    const quickItems = [
+      ["process", "file-pen-line", this.t("workspace.process"), L("翻译 · 整理 · 归位", "Translate · tidy · file")],
+      ["search", "search", this.t("workspace.search"), L("语义检索知识库", "Semantic search")],
+      ["integrate", "network", this.t("workspace.integrate"), L("关联与整合笔记", "Connect & integrate")],
+      ["structure", "diagram-3", this.t("workspace.structure"), L("结构与主题分析", "Structure & topics")],
+    ];
+    for (const [key, icon, title, desc] of quickItems) {
       const b = actions.createEl("button", { cls: "vp-overview-action" });
-      setIcon(b, icon); b.createSpan({ text: label });
+      const ic = b.createSpan({ cls: "vp-overview-action-icon" }); setIcon(ic, icon);
+      const txt = b.createDiv({ cls: "vp-overview-action-text" });
+      txt.createDiv({ cls: "vp-overview-action-title", text: title });
+      txt.createDiv({ cls: "vp-overview-action-desc", text: desc });
       b.addEventListener("click", () => { this.workspaceSection = key; this.renderWorkspace(); });
     }
+
+    // 4. Current note card
     const file = this.activeFile();
-    const note = this.section(c, this.t("workspace.current"), file ? file.path : this.t("organize.noNote"));
+    const note = c.createDiv({ cls: "vp-section" });
+    note.createDiv({ cls: "vp-section-title", text: this.t("workspace.current") });
+    const noteCard = note.createDiv({ cls: "vp-note-card" + (file ? " has-file" : " is-empty") });
+    const nic = noteCard.createSpan({ cls: "vp-note-card-icon" }); setIcon(nic, file ? "file-text" : "file-plus-2");
+    const noteInfo = noteCard.createDiv({ cls: "vp-note-card-info" });
+    noteInfo.createDiv({ cls: "vp-note-card-title", text: file ? file.name : this.t("organize.noNote") });
+    noteInfo.createDiv({ cls: "vp-note-card-path", text: file ? file.path : L("打开任意笔记即可剖析结构", "Open a note to inspect its structure") });
     if (file) {
-      const profileBtn = note.createEl("button", { cls: "mod-cta", text: this.t("workspace.anatomy") });
+      const profileBtn = noteCard.createEl("button", { cls: "vp-note-card-btn", text: this.t("workspace.anatomy") });
+      const out = note.createDiv({ cls: "vp-note-card-out" });
       note.createDiv({ cls: "vp-section-hint", text: this.t("workspace.anatomy.hint") });
-      const out = note.createDiv();
       profileBtn.addEventListener("click", async () => {
         profileBtn.disabled = true; out.empty(); out.createDiv({ cls: "vp-busy", text: this.t("organize.busy") });
         try {
@@ -5273,12 +5315,12 @@ class ChatView extends ItemView {
           const card = out.createDiv({ cls: "vp-anatomy-result" });
           if (result.summary) card.createEl("p", { text: result.summary });
           if (result.concepts.length) {
-            card.createDiv({ cls: "vp-group-title", text: this.plugin.lang === "zh" ? "关键概念" : "Key concepts" });
+            card.createDiv({ cls: "vp-group-title", text: L("关键概念", "Key concepts") });
             const chips = card.createDiv({ cls: "vp-tag-cloud" });
             for (const item of result.concepts) chips.createSpan({ cls: "vp-tag-chip", text: item });
           }
           if (result.questions.length) {
-            card.createDiv({ cls: "vp-group-title", text: this.plugin.lang === "zh" ? "待解问题" : "Open questions" });
+            card.createDiv({ cls: "vp-group-title", text: L("待解问题", "Open questions") });
             const ul = card.createEl("ul"); for (const q of result.questions) ul.createEl("li", { text: q });
           }
           const copy = out.createEl("button", { cls: "vp-icon-btn" }); setIcon(copy, "copy"); copy.title = this.t("common.copy");
@@ -5287,10 +5329,17 @@ class ChatView extends ItemView {
         finally { profileBtn.disabled = false; }
       });
     }
-    const tagSec = this.section(c, this.t("workspace.tags"), this.t("workspace.tags.hint"));
-    const tagCloud = tagSec.createDiv({ cls: "vp-tag-cloud" });
-    const loadTags = tagSec.createEl("button", { cls: "vp-icon-btn" }); setIcon(loadTags, "tags");
+
+    // 5. Tag card
+    const tagSec = c.createDiv({ cls: "vp-section" });
+    const tagCard = tagSec.createDiv({ cls: "vp-tag-card" });
+    const tagHead = tagCard.createDiv({ cls: "vp-tag-head" });
+    const tagHeadText = tagHead.createDiv({ cls: "vp-tag-head-text" });
+    tagHeadText.createDiv({ cls: "vp-section-title", text: this.t("workspace.tags") });
+    tagHeadText.createDiv({ cls: "vp-section-hint", text: this.t("workspace.tags.hint") });
+    const loadTags = tagHead.createEl("button", { cls: "vp-icon-btn vp-tag-refresh" }); setIcon(loadTags, "tags");
     loadTags.title = this.t("common.refresh");
+    const tagCloud = tagCard.createDiv({ cls: "vp-tag-cloud" });
     loadTags.addEventListener("click", async () => {
       loadTags.disabled = true; tagCloud.empty(); tagCloud.createSpan({ cls: "vp-section-hint", text: this.t("organize.busy") });
       try {
@@ -5298,7 +5347,7 @@ class ChatView extends ItemView {
         tagCloud.empty();
         if (!tags.length) { tagCloud.createSpan({ cls: "vp-section-hint", text: this.t("organize.tags.none") }); return; }
         for (const tag of tags) {
-          const b = tagCloud.createEl("button", { text: "#" + tag });
+          const b = tagCloud.createEl("button", { cls: "vp-tag-chip", text: "#" + tag });
           b.addEventListener("click", async () => { await copyText("#" + tag); new Notice(this.t("common.copied")); });
         }
       } catch (e) { tagCloud.setText(`${this.t("chat.failed")}: ${safeError(e)}`); }
@@ -5770,15 +5819,28 @@ class AgentView extends ItemView {
     };
   }
   addToolChip(call) {
-    const chip = this.msgsEl.createDiv({ cls: "va-tool-chip" });
-    const summary = chip.createDiv({ cls: "va-tool-summary" });
-    const spin = summary.createSpan(); setIcon(spin, "loader-2"); spin.addClass("va-spinner");
+    // Entire tool call is a collapsible <details> row: one clean line by default,
+    // expand on click to inspect arguments and result.
+    const chip = this.msgsEl.createEl("details", { cls: "va-tool-chip" });
+    const summary = chip.createEl("summary", { cls: "va-tool-summary" });
+    const spin = summary.createSpan({ cls: "va-tool-status" }); setIcon(spin, "loader-2"); spin.addClass("va-spinner");
+    summary.createSpan({ cls: "va-tool-name", text: call.function.name });
     let argsPreview = call.function.arguments;
-    try { const a = JSON.parse(call.function.arguments || "{}"); argsPreview = Object.entries(a).map(([k, v]) => `${k}=${String(typeof v === "object" ? JSON.stringify(v) : v).slice(0, 60)}`).join(" "); } catch (_) { /* raw */ }
-    summary.createSpan({ text: `${call.function.name}  ${argsPreview.slice(0, 120)}` });
-    const details = chip.createEl("details", { cls: "va-tool-details" });
-    details.createEl("summary", { text: this.st("toolResult") });
-    const pre = details.createEl("pre", { text: "…" });
+    let argsFull = call.function.arguments || "{}";
+    try {
+      const a = JSON.parse(call.function.arguments || "{}");
+      argsPreview = Object.entries(a).map(([k, v]) => `${k}=${String(typeof v === "object" ? JSON.stringify(v) : v).slice(0, 60)}`).join(" ");
+      argsFull = JSON.stringify(a, null, 2);
+    } catch (_) { /* raw */ }
+    summary.createSpan({ cls: "va-tool-preview", text: (argsPreview || "").slice(0, 120) });
+    const chev = summary.createSpan({ cls: "va-tool-chevron" }); setIcon(chev, "chevron-down");
+    const details = chip.createDiv({ cls: "va-tool-details" });
+    const argBlock = details.createDiv({ cls: "va-tool-block" });
+    argBlock.createDiv({ cls: "va-tool-label", text: this.st("toolCall") });
+    argBlock.createEl("pre", { cls: "va-tool-args", text: argsFull.slice(0, 2000) });
+    const resBlock = details.createDiv({ cls: "va-tool-block" });
+    resBlock.createDiv({ cls: "va-tool-label", text: this.st("toolResult") });
+    const pre = resBlock.createEl("pre", { cls: "va-tool-output", text: "…" });
     this.scrollBottom(false);
     return { chip, spin, pre };
   }
