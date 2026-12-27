@@ -1,6 +1,8 @@
 # runtime data — never commit
 data.json
 cache.json
+cache.json.tmp
+cache.json.prev
 history.jsonl
 sessions.json
 undo-stack.json

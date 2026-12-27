@@ -14,18 +14,43 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Release gates
+        run: |
+          node --check main.js
+          cmp src/main.js main.js
+          cmp src/styles.css styles.css
+      - name: Version / tag consistency
+        env:
+          REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+            const tag = String(process.env.REL_TAG || "").replace(/^v/, "");
+            const entry = versions[manifest.version];
+            const min = typeof entry === "string" ? entry : (entry && entry.minAppVersion);
+            if (pkg.version !== manifest.version) throw new Error(`package.json ${pkg.version} != manifest.json ${manifest.version}`);
+            if (tag !== manifest.version) throw new Error(`release tag ${tag} != manifest.json ${manifest.version}`);
+            if (min !== manifest.minAppVersion) throw new Error(`versions.json[${manifest.version}]=${min} != manifest.minAppVersion=${manifest.minAppVersion}`);
+            console.log(`release ${tag} verified`);
+          '
       - name: Upload assets to the release
         env:
           GH_TOKEN: ${{ github.token }}
           REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: gh release upload "$REL_TAG" main.js manifest.json styles.css --clobber
-      - uses: actions/attest-build-provenance@v2
+        run: gh release upload "$REL_TAG" main.js manifest.json styles.css
+      - uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
         with:
           subject-path: |
             main.js

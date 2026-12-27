@@ -1,65 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { createSourceLoader } from "./helpers/load-source.js";
 
 // Memory 2.1：按类型分文件、只存结论。
-// 与 memory.test.js 同样的做法：从 src/main.js 里抠出顶层声明，放进一个 vm 沙箱执行，
-// 这样测试不依赖 obsidian 运行时，也不会因为打包/环境差异而失真。
-const source = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
-
-function extractDecl(name) {
-  const re = new RegExp("^(?:const|let|var|function)\\s+" + name + "\\b", "m");
-  const m = re.exec(source);
-  assert.ok(m, `missing top-level declaration: ${name}`);
-  const start = m.index;
-  const isFn = /^function\s/.test(source.slice(start));
-  let depth = 0, quote = null, escaped = false, lineComment = false, blockComment = false, sawBrace = false;
-  for (let i = start; i < source.length; i++) {
-    const c = source[i], n = source[i + 1];
-    if (lineComment) { if (c === "\n") lineComment = false; continue; }
-    if (blockComment) { if (c === "*" && n === "/") { blockComment = false; i++; } continue; }
-    if (quote) {
-      if (escaped) { escaped = false; continue; }
-      if (c === "\\") { escaped = true; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === "/" && n === "/") { lineComment = true; i++; continue; }
-    if (c === "/" && n === "*") { blockComment = true; i++; continue; }
-    if (c === "\"" || c === "'" || c === "`") { quote = c; continue; }
-    if (c === "{" || c === "[" || c === "(") { depth++; if (c === "{") sawBrace = true; continue; }
-    if (c === "}" || c === "]" || c === ")") {
-      depth--;
-      // function 声明以配对的大括号收尾（后面没有分号）
-      if (isFn && c === "}" && depth === 0 && sawBrace) return source.slice(start, i + 1);
-      continue;
-    }
-    if (c === ";" && depth === 0) return source.slice(start, i + 1);
-  }
-  throw new Error("unterminated declaration: " + name);
-}
-
-const NAMES = [
-  "clamp", "num", "bool", "clip", "REVIEW_LADDER_DAYS", "DAY_MS", "intervalDays", "retention",
-  "extractJson", "fmtDate", "fmtStamp", "normalizeMemoryFacts", "memoryFactId", "upsertMemoryFact",
-  "MEMORY_TYPE_FOLDER", "MEMORY_TYPE_NAMES", "MEMORY_TYPES", "MEMORY_TYPE_ALIASES", "SECRET_MEMORY_RE",
-  "MEMORY_TARGETS", "MEMORY_INDEX_PATH", "MEMORY_STD_ROOT", "MEMORY_ACTOR",
-  "memoryTarget", "rfc3339", "matchBracket",
-  "memoryTypeOf", "memoryFileForType", "memoryEntryTags", "renderMemoryNote", "MEMORY_META_RE",
-  "parseMemoryNote", "dedupKey", "foldMemoryFacts", "overlapRatio", "memoryDiffSmall",
-  "memoryPendingAppend",
-  "dialogueDigest", "parseConclusions", "memoryConclusionPrompt", "toInt", "toFloat",
-];
-const sandbox = { console, Date, Math, JSON, String, Number, Array, Object, Set, Map, RegExp, isFinite, isNaN, parseInt, parseFloat, encodeURIComponent };
-vm.createContext(sandbox);
-for (const n of NAMES) vm.runInContext(extractDecl(n), sandbox);
-vm.runInContext(`globalThis.api = {
-  memoryTypeOf, memoryFileForType, memoryEntryTags, renderMemoryNote, parseMemoryNote,
-  foldMemoryFacts, overlapRatio, memoryDiffSmall, memoryPendingAppend, dialogueDigest, parseConclusions,
-  memoryConclusionPrompt, MEMORY_TYPES, MEMORY_TYPE_NAMES, MEMORY_TYPE_FOLDER, SECRET_MEMORY_RE,
-};`, sandbox);
-const api = sandbox.api;
+// 从 src/main.js 自动收集顶层声明及其传递依赖放进 vm 沙箱执行：
+// 测试不依赖 obsidian 运行时，也不再维护会随源码漂移的手工函数名白名单。
+const { api } = createSourceLoader(fileURLToPath(new URL("../src/main.js", import.meta.url)));
 
 test("memoryTypeOf 把中英类别名收敛到五个中文类型", () => {
   assert.equal(api.memoryTypeOf("preference"), "偏好");

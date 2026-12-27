@@ -15,7 +15,7 @@
 - 修复：「人工确认过的文件不得覆写」此前全文匹配 `status: stable`，会命中正文里给人看的说明句而误判 —— 现在只检查 frontmatter 区。
 - 修复：长期约束 `AGENTS.md` 的查找此前只找插件目录，现按 `02-Memory/AGENTS.md → 库根 AGENTS.md` 回退，规则真正注入系统提示。
 - 修复：`foldMemoryFacts` 此前浅拷贝输入，墓碑与时间戳会写回调用方数组，连续折叠互相污染。
-- 测试：`tests/memory-types.test.js`（9 项，覆盖类型映射、v0.3 往返、折叠规则、密钥拒收、待合并追加、摘要预算、抽取解析与提示词）+ 既有 `tests/memory.test.js`（6 项）全通过。
+- 测试：`tests/memory-types.test.js`（9 项，覆盖类型映射、v0.3 往返、折叠规则、密钥拒收、待合并追加、摘要预算、抽取解析与提示词）+ 既有 `tests/memory.test.js`（6 项）共 15 项。1.2.0 发布时因测试沙箱声明白名单未收录新增的 `safeMemoryClip` / `extraMemoryMeta`，`memory-types.test.js` 有 3 项失败；现已改为自动收集顶层声明及传递依赖，并补齐 CI / 构建 / 发布测试门禁。
 - 已知限制：结论抽取目前只支持 OpenAI 兼容协议（Anthropic profile 会跳过并告警）；复习曲线仍按条目时间近似，未按类型分权。
 
 ## 1.1.0 — Memory 2.0
