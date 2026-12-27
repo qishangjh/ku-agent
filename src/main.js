@@ -4559,12 +4559,35 @@ class KuAgentSettingTab extends PluginSettingTab {
       { id: "general", label: t("settings.tab.general") },
     ];
     if (!tabs.some((x) => x.id === this.activeTab)) this.activeTab = "agents";
-    const bar = containerEl.createDiv({ cls: "vp-settings-tabs" });
+    const L0 = (zh, en) => this.plugin.lang === "zh" ? zh : en;
+    const shell = containerEl.createDiv({ cls: "ku-settings" });
+    const header = shell.createDiv({ cls: "ku-settings-header" });
+    header.createEl("h2", { cls: "ku-settings-title", text: L0("KU Agent 设置", "KU Agent Settings") });
+    header.createSpan({ cls: "ku-settings-sub", text: L0("人格 kuku · v1.2.0 · Core v2", "Persona kuku · v1.2.0 · Core v2") });
+    const ov = shell.createDiv({ cls: "ku-overview" });
+    const brand = ov.createDiv({ cls: "ku-overview-brand" });
+    brand.createDiv({ cls: "ku-brand-mark", text: "k" });
+    const brandText = brand.createDiv();
+    brandText.createEl("strong", { text: L0("核心引擎 · Core v2", "Core v2 Engine") });
+    brandText.createSpan({ text: L0("本地优先的智能路由、离线检索与知识导出", "Local-first routing, offline retrieval & portable export") });
+    const statuses = ov.createDiv({ cls: "ku-status-list" });
+    const addStatus = (on, label, value) => {
+      const st = statuses.createSpan({ cls: "ku-status" + (on ? " is-on" : "") });
+      st.createEl("i", { cls: "kd" });
+      st.createSpan({ text: label + " " });
+      st.createEl("strong", { text: value });
+    };
+    addStatus(!!s.router?.enabled, L0("智能路由", "Routing"), s.router?.enabled ? L0("已启用", "Enabled") : L0("已关闭", "Off"));
+    addStatus(s.hybrid?.enabled !== false, L0("离线检索", "Offline search"), s.hybrid?.enabled !== false ? L0("就绪", "Ready") : L0("已关闭", "Off"));
+    addStatus(s.memoryLayers?.enabled !== false, L0("记忆注入", "Memory"), `${s.memoryLayers?.budgetTokens ?? 600} ${L0("tokens", "tokens")}`);
+    addStatus(true, L0("OKF 导出", "OKF export"), (s.okfExportDir || "core-v2").split("/").pop());
+
+    const bar = shell.createDiv({ cls: "vp-settings-tabs" });
     for (const tab of tabs) {
       const b = bar.createEl("button", { cls: "vp-settings-tab" + (this.activeTab === tab.id ? " is-active" : ""), text: tab.label });
       b.addEventListener("click", () => { this.activeTab = tab.id; this.display(); });
     }
-    const body = containerEl.createDiv({ cls: "vp-settings-body" });
+    const body = shell.createDiv({ cls: "vp-settings-body" });
     const heading = (text) => body.createEl("h3", { text, cls: "vp-settings-heading" });
     const S = () => new Setting(body);
 
@@ -4691,12 +4714,150 @@ class KuAgentSettingTab extends PluginSettingTab {
       S().setName(t("settings.autoOpen")).addToggle((tg) => tg.setValue(s.autoOpenSidebar).onChange(async (v) => { s.autoOpenSidebar = v; await save(); }));
     }
   }
+  // ---- UI 2.0 primitives: Obsidian DOM only, theme-variable driven, mobile-safe ----
+  kuSection(parent, icon, title, desc, badgeCtor, controlCtor) {
+    const sec = parent.createDiv({ cls: "ku-section" });
+    const head = sec.createDiv({ cls: "ku-section-head" });
+    head.createDiv({ cls: "ku-sec-icon", text: icon });
+    const text = head.createDiv({ cls: "ku-sec-text" });
+    const titleEl = text.createDiv({ cls: "ku-sec-title" });
+    titleEl.createSpan({ text });
+    if (badgeCtor) badgeCtor(titleEl);
+    text.createDiv({ cls: "ku-sec-desc", text: desc });
+    if (controlCtor) controlCtor(head);
+    return { sec, head, body: sec.createDiv({ cls: "ku-section-body" }) };
+  }
+  kuSwitch(host, checked, onChange, aria) {
+    const label = host.createEl("label", { cls: "ku-switch" });
+    const input = label.createEl("input", { type: "checkbox" });
+    input.checked = !!checked;
+    if (aria) input.setAttribute("aria-label", aria);
+    label.createSpan({ cls: "ku-switch-track" });
+    input.addEventListener("change", () => onChange(input.checked));
+    return input;
+  }
+  kuChipField(host, values, onChange, placeholder) {
+    const box = host.createDiv({ cls: "ku-chips" });
+    const paint = () => {
+      box.empty();
+      values.forEach((k, idx) => {
+        const chip = box.createSpan({ cls: "ku-chip" });
+        chip.createSpan({ text: String(k) });
+        chip.createEl("button", { cls: "ku-chip-x", text: "×" }).addEventListener("click", () => {
+          values.splice(idx, 1); paint(); onChange();
+        });
+      });
+      const inp = box.createEl("input", { type: "text", cls: "ku-chip-input" });
+      inp.placeholder = placeholder || "";
+      inp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== "," && e.key !== "，") return;
+        e.preventDefault();
+        const parts = String(inp.value).split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+        if (!parts.length) return;
+        for (const k of parts) if (!values.includes(k)) values.push(k);
+        paint(); onChange();
+        const next = box.querySelector(".ku-chip-input"); if (next) next.focus();
+      });
+    };
+    paint();
+    return box;
+  }
+  kuSlider(host, labelText, value, min, max, step, onInput, format, labelWidth) {
+    const row = host.createDiv({ cls: "ku-slider-row" });
+    const lbl = row.createEl("label", { text: labelText });
+    if (labelWidth) lbl.style.flex = `0 0 ${labelWidth}px`;
+    const inp = row.createEl("input", { type: "range" });
+    inp.min = String(min); inp.max = String(max); inp.step = String(step); inp.value = String(value);
+    const out = row.createEl("output", { text: format ? format(value) : String(value) });
+    inp.addEventListener("input", () => {
+      const v = Number(inp.value);
+      out.setText(format ? format(v) : String(v));
+      onInput(v);
+    });
+    return inp;
+  }
+  kuRouteSimulator(parent, L, profileName) {
+    const s = this.s;
+    const sim = parent.createDiv({ cls: "ku-sim" });
+    const head = sim.createDiv({ cls: "ku-sim-head" });
+    head.createEl("strong", { text: "⚡ " + L("路由试算", "Route simulator") });
+    head.createSpan({ cls: "ku-tag is-accent", text: L("实时预览", "Live preview") });
+    const row = sim.createDiv({ cls: "ku-sim-row" });
+    const inp = row.createEl("input", { type: "text", cls: "ku-input" });
+    inp.placeholder = L("输入测试任务，例如：请重构检索模块", "Test task, e.g. refactor retrieval");
+    inp.value = this.plugin.lang === "zh" ? "请重构检索模块" : "refactor retrieval";
+    row.createEl("button", { cls: "ku-btn is-cta", text: L("试算", "Test") }).addEventListener("click", () => update());
+    const ex = sim.createDiv({ cls: "ku-examples" });
+    ex.createSpan({ text: L("试试：", "Try:") });
+    const samples = this.plugin.lang === "zh"
+      ? ["请重构检索模块", "总结一下这篇笔记", "你好，帮我查个笔记"]
+      : ["refactor retrieval", "summarize this note", "hello"];
+    for (const sample of samples) {
+      ex.createEl("button", { cls: "ku-example", text: sample }).addEventListener("click", () => { inp.value = sample; update(); });
+    }
+    const out = sim.createDiv({ cls: "ku-sim-result" });
+    let timer = null;
+    inp.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(update, 100); });
+    const update = () => {
+      out.empty();
+      let r;
+      try {
+        r = this.plugin.runtime.modelRouter().route(inp.value.trim() || L("你好", "hello"), { activeProfileId: s.activeProfileId });
+      } catch (e) { out.createSpan({ cls: "ku-note", text: safeError(e) }); return; }
+      const prof = r.profile;
+      const target = out.createDiv({ cls: "ku-sim-target" });
+      target.createDiv({ cls: "ku-model-avatar", text: (prof?.name || "?").slice(0, 1).toUpperCase() });
+      const info = target.createDiv();
+      info.createEl("strong", { text: prof?.name || L("未配置 profile", "No profile") });
+      info.createEl("small", { text: prof?.model || "" });
+      out.createSpan({ cls: "ku-sim-arrow", text: "←" });
+      const matched = !!r.ruleId;
+      out.createSpan({ cls: "ku-tag" + (matched ? " is-accent" : ""), text: matched ? L("命中规则：", "Matched rule: ") + r.ruleId : L("未命中 · 保持当前模型", "No match · active profile") });
+      const meta = out.createDiv({ cls: "ku-sim-meta" });
+      meta.createSpan({ text: L("复杂度", "Complexity") + ": " + r.complexity.tier + " · " + r.complexity.score });
+      if (!s.router.enabled) meta.createSpan({ cls: "ku-sim-note", text: L("路由当前已关闭，以下为开启后的模拟结果", "Routing is off; preview of enabled state") });
+    };
+    update();
+  }
+  kuFallbackChain(parent, L, saveDeb, profileName) {
+    const s = this.s;
+    const sub = parent.createDiv({ cls: "ku-subhead" });
+    sub.createEl("strong", { text: L("故障降级链", "Fallback chain") });
+    sub.createSpan({ cls: "ku-muted", text: "· " + L("模型超时或报错时按顺序切换备用 profile", "Backup profiles tried in order on timeout or error") });
+    const wrap = parent.createDiv({ cls: "ku-chain" });
+    const render = () => {
+      wrap.empty();
+      const chain = s.router.fallbackChain || (s.router.fallbackChain = []);
+      chain.forEach((id, i) => {
+        const item = wrap.createSpan({ cls: "ku-chain-item" });
+        item.createSpan({ cls: "ku-chain-idx", text: String(i + 1) });
+        const p = s.profiles.find((x) => x.id === id);
+        const name = item.createSpan();
+        name.createEl("strong", { text: p ? p.name : L("未知 profile", "Unknown profile") });
+        name.createEl("small", { text: p ? p.model : id });
+        if (i > 0) item.createEl("button", { text: "←", title: L("前移", "Move earlier") }).addEventListener("click", () => {
+          const tmp = chain[i - 1]; chain[i - 1] = chain[i]; chain[i] = tmp; render(); saveDeb();
+        });
+        if (i < chain.length - 1) item.createEl("button", { text: "→", title: L("后移", "Move later") }).addEventListener("click", () => {
+          const tmp = chain[i + 1]; chain[i + 1] = chain[i]; chain[i] = tmp; render(); saveDeb();
+        });
+        item.createEl("button", { text: "×", title: L("移除", "Remove") }).addEventListener("click", () => {
+          chain.splice(i, 1); render(); saveDeb();
+        });
+      });
+      const sel = wrap.createEl("select", { cls: "ku-select" });
+      sel.style.maxWidth = "200px";
+      sel.createEl("option", { value: "", text: "＋ " + L("添加备用模型", "Add fallback") });
+      for (const p of s.profiles) if (!chain.includes(p.id)) sel.createEl("option", { value: p.id, text: profileName(p.id) });
+      sel.addEventListener("change", () => { if (sel.value) { chain.push(sel.value); render(); saveDeb(); } });
+    };
+    render();
+  }
+
   // Core v2 settings: model routing, hybrid retrieval, layered memory, OKF export.
-  // Controls are intentionally plain Obsidian Setting primitives so the UI layer can be restyled freely.
   renderCoreSettings(body, S, save, saveDeb) {
     const s = this.s;
     const L = (zh, en) => this.plugin.lang === "zh" ? zh : en;
-    const heading = (text) => body.createEl("h3", { text, cls: "vp-settings-heading" });
     const profileName = (id) => {
       const p = s.profiles.find((x) => x.id === id);
       return p ? `${p.name} · ${p.model}` : id;
@@ -4706,120 +4867,199 @@ class KuAgentSettingTab extends PluginSettingTab {
     if (!s.memoryLayers) s.memoryLayers = { enabled: true, budgetTokens: 600 };
     if (!s.okfExportDir) s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
 
-    heading(L("智能模型路由", "Smart model routing"));
-    body.createDiv({ cls: "va-hint", text: L(
-      "按任务关键词/自定义规则自动选择模型；未命中规则时保持当前 profile，不误切。",
-      "Pick a model by custom rules; unmatched tasks keep your active profile.") });
-    S().setName(L("启用智能路由", "Enable smart routing")).setDesc(L(
-      "关闭后所有对话固定使用当前 active profile。",
-      "When off, all chats stay on the active profile."))
-      .addToggle((tg) => tg.setValue(!!s.router.enabled).onChange(async (v) => { s.router.enabled = v; await save(); }));
-    this.renderRouterRules(body, S, save, saveDeb, profileName, L);
-    S().setName(L("故障降级链", "Fallback chain")).setDesc(L(
-      "按顺序选择备用 profile；当前模型超时或报错时自动切换。",
-      "Ordered backup profiles when the primary model times out or fails."))
-      .addTextArea((ta) => {
-        ta.inputEl.addClass("vp-settings-textarea");
-        ta.setValue((s.router.fallbackChain || []).join("\n"));
-        ta.onChange((v) => {
-          s.router.fallbackChain = String(v).split(/[\n,，]+/).map((x) => x.trim()).filter(Boolean);
-          saveDeb();
-        });
+    // 1. Smart model routing
+    const sec1 = this.kuSection(body, "⇄",
+      L("智能模型路由", "Smart Model Routing"),
+      L("按任务内容自动挑选最合适的模型；未命中规则时保持当前模型，不误切。", "Pick a model by task content; unmatched tasks keep your active profile."),
+      (titleEl) => titleEl.createSpan({ cls: "ku-tag" + (s.router.enabled ? " is-success" : ""), text: s.router.enabled ? L("已启用", "Enabled") : L("已关闭", "Off") }),
+      (head) => this.kuSwitch(head.createDiv({ cls: "ku-row-control" }), !!s.router.enabled, async (v) => {
+        s.router.enabled = v; await save(); this.display();
+      }, L("启用智能路由", "Enable smart routing")));
+    this.kuRouteSimulator(sec1.body, L, profileName);
+    const sub = sec1.body.createDiv({ cls: "ku-subhead" });
+    sub.createEl("strong", { text: L("路由规则", "Routing rules") });
+    sub.createSpan({ cls: "ku-muted", text: "· " + L("按优先级从高到低匹配，第一条命中生效", "Highest priority first; first match wins") });
+    sub.createSpan({ cls: "ku-tag", text: `${s.router.rules.length} ${L("条规则", "rules")}` });
+    this.renderRouterRules(sec1.body, S, save, saveDeb, profileName, L);
+    const help = sec1.body.createEl("details", { cls: "ku-advanced" });
+    help.createEl("summary", { text: "❔ " + L("规则如何生效？", "How rules work") });
+    help.createDiv({ cls: "ku-note", text: L(
+      "规则按优先级降序逐条匹配，命中第一条即停止；关键词为「任一包含」；所有条件均未命中时保持当前 active profile。超时或报错时按降级链依次切换。",
+      "Rules are checked in descending priority and the first match wins. Keywords use ANY-match. If none match, the active profile is kept. Failures follow the fallback chain.") });
+    this.kuFallbackChain(sec1.body, L, saveDeb, profileName);
+    const grid = sec1.body.createDiv({ cls: "ku-inline-grid" });
+    const tField = grid.createDiv({ cls: "ku-num-field" });
+    tField.createSpan({ text: L("请求超时（毫秒）", "Request timeout (ms)") });
+    const tInp = tField.createEl("input", { type: "number" });
+    tInp.min = "1000"; tInp.max = "300000"; tInp.step = "1000"; tInp.value = String(s.router.timeoutMs ?? 30000);
+    tInp.addEventListener("change", () => { s.router.timeoutMs = int(tInp.value, 30000, 1000, 300000); saveDeb(); });
+    const rField = grid.createDiv({ cls: "ku-num-field" });
+    rField.createSpan({ text: L("失败重试次数", "Retry attempts") });
+    const rInp = rField.createEl("input", { type: "number" });
+    rInp.min = "0"; rInp.max = "5"; rInp.value = String(s.router.retries ?? 2);
+    rInp.addEventListener("change", () => { s.router.retries = int(rInp.value, 2, 0, 5); saveDeb(); });
+
+    // 2. Hybrid retrieval & reranking
+    const sec2 = this.kuSection(body, "⌕",
+      L("混合检索与重排", "Hybrid retrieval & reranking"),
+      L("本地 BM25 关键词检索与向量检索融合，引用始终保留来源与得分。", "Fuse local BM25 with vector search; citations always keep source and score."),
+      null,
+      (head) => this.kuSwitch(head.createDiv({ cls: "ku-row-control" }), s.hybrid.enabled !== false, async (v) => {
+        s.hybrid.enabled = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save(); this.display();
+      }, L("启用混合检索", "Enable hybrid retrieval")));
+    const callout = sec2.body.createDiv({ cls: "ku-callout is-success" });
+    callout.createSpan({ cls: "ku-callout-icon", text: "✓" });
+    const ctext = callout.createDiv();
+    ctext.createEl("strong", { text: L("不必为了检索去配置云端 Embedding", "No cloud Embedding needed for search") });
+    ctext.createSpan({ text: L("BM25 本地关键词检索完全离线可用；向量服务不可用时自动降级，引用与得分不受影响。", "Local BM25 works fully offline; vector failures degrade gracefully with citations intact.") });
+    const wc = sec2.body.createDiv({ cls: "ku-weight-card" });
+    const legend = wc.createDiv({ cls: "ku-weight-legend" });
+    legend.createSpan({ text: L("融合权重", "Fusion weights") });
+    const wLabel = legend.createSpan();
+    const bar = wc.createDiv({ cls: "ku-weight-bar" });
+    const b25 = bar.createDiv({ cls: "b25" }), vec = bar.createDiv({ cls: "vec" });
+    const paintWeights = () => {
+      const b = Number(s.hybrid.bm25Weight) || 0, v = Number(s.hybrid.vectorWeight) || 0, sum = b + v || 1;
+      b25.style.width = (b / sum * 100) + "%";
+      vec.style.width = (v / sum * 100) + "%";
+      wLabel.setText(`BM25 ${Math.round(b / sum * 100)}% · Vector ${Math.round(v / sum * 100)}%`);
+    };
+    const onWeight = () => { paintWeights(); this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); saveDeb(); };
+    const slB = this.kuSlider(wc, "BM25", s.hybrid.bm25Weight ?? 1, 0, 3, 0.1, (v) => { s.hybrid.bm25Weight = v; onWeight(); }, (v) => v.toFixed(1));
+    const slV = this.kuSlider(wc, "Vector", s.hybrid.vectorWeight ?? 1, 0, 3, 0.1, (v) => { s.hybrid.vectorWeight = v; onWeight(); }, (v) => v.toFixed(1));
+    const presets = wc.createDiv({ cls: "ku-presets" });
+    for (const [label, b, v] of [
+      [L("均衡 1:1", "Balanced 1:1"), 1, 1],
+      [L("偏关键词 2:0.5", "Keyword 2:0.5"), 2, 0.5],
+      [L("偏语义 0.5:2", "Semantic 0.5:2"), 0.5, 2],
+    ]) {
+      presets.createEl("button", { cls: "ku-preset", text: label }).addEventListener("click", () => {
+        s.hybrid.bm25Weight = b; s.hybrid.vectorWeight = v; slB.value = String(b); slV.value = String(v);
+        const outs = wc.querySelectorAll(".ku-slider-row output");
+        if (outs[0]) outs[0].setText(b.toFixed(1));
+        if (outs[1]) outs[1].setText(v.toFixed(1));
+        onWeight();
       });
-    body.createDiv({ cls: "va-hint", text: L("每行一个 profile ID，可用 ID：", "One profile ID per line; available: ") + s.profiles.map((p) => p.id).join("、") });
-    S().setName(L("请求超时（毫秒）", "Request timeout (ms)")).addText((tx) => {
-      tx.setValue(String(s.router.timeoutMs ?? 30000));
-      tx.onChange((v) => { s.router.timeoutMs = int(v, 30000, 1000, 300000); saveDeb(); });
-    });
-    S().setName(L("失败重试次数", "Retry attempts")).addText((tx) => {
-      tx.setValue(String(s.router.retries ?? 2));
-      tx.onChange((v) => { s.router.retries = int(v, 2, 0, 5); saveDeb(); });
-    });
-    const testWrap = body.createDiv({ cls: "va-core-route-test" });
-    const input = testWrap.createEl("input", { type: "text", placeholder: L("输入测试任务，例如：请重构检索模块", "Test task, e.g. refactor retrieval") });
-    input.addClass("va-core-route-input");
-    const out = testWrap.createDiv({ cls: "va-hint" });
-    const btn = testWrap.createEl("button", { text: L("测试路由", "Test route"), cls: "va-core-route-btn" });
-    btn.addEventListener("click", () => {
-      try {
-        const r = this.plugin.runtime.modelRouter().route(input.value.trim() || L("你好", "hello"), { activeProfileId: s.activeProfileId });
-        out.setText(L("命中：", "Selected: ") + profileName(r.profile?.id) + `（${r.reason} · ${r.complexity.tier}）`);
-      } catch (e) { out.setText(safeError(e)); }
-    });
-
-    heading(L("混合检索与重排", "Hybrid retrieval & reranking"));
-    body.createDiv({ cls: "va-hint", text: L(
-      "BM25 本地关键词检索不依赖云端 API；向量服务不可用时自动降级，引用保留来源与得分。",
-      "Local BM25 works offline; vector failures degrade gracefully, with source citations.") });
-    S().setName(L("启用混合检索", "Enable hybrid retrieval")).addToggle((tg) => tg.setValue(s.hybrid.enabled !== false).onChange(async (v) => {
-      s.hybrid.enabled = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
-    }));
-    S().setName(L("BM25 权重", "BM25 weight")).addSlider((sl) => sl.setLimits(0, 3, 0.1).setValue(s.hybrid.bm25Weight ?? 1).setDynamicTooltip().onChange(async (v) => {
-      s.hybrid.bm25Weight = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
-    }));
-    S().setName(L("向量权重", "Vector weight")).addSlider((sl) => sl.setLimits(0, 3, 0.1).setValue(s.hybrid.vectorWeight ?? 1).setDynamicTooltip().onChange(async (v) => {
-      s.hybrid.vectorWeight = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
-    }));
-    S().setName(L("本地重排", "Local reranking")).setDesc(L("按词面覆盖、标题与邻近度调整排序。", "Tune order by coverage, heading and proximity."))
+    }
+    paintWeights();
+    new Setting(sec2.body).setName(L("本地重排", "Local reranking")).setDesc(L("按词面覆盖、标题与邻近度调整排序。", "Tune order by coverage, heading and proximity."))
       .addToggle((tg) => tg.setValue(s.hybrid.rerank !== false).onChange(async (v) => { s.hybrid.rerank = v; await save(); }));
-    S().setName(L("外部 Reranker 端点（可选）", "External reranker endpoint (optional)")).setDesc(L("填写兼容 /rerank 的 HTTP 地址；失败自动回退本地重排。", "HTTP /rerank compatible endpoint; falls back to local scoring."))
-      .addText((tx) => { tx.setPlaceholder("https://…/rerank").setValue(s.hybrid.externalRerankEndpoint || "").onChange((v) => { s.hybrid.externalRerankEndpoint = v.trim(); saveDeb(); }); });
-    S().setName(L("外部 Reranker 模型", "External reranker model")).addText((tx) => {
-      tx.setValue(s.hybrid.externalRerankModel || "").onChange((v) => { s.hybrid.externalRerankModel = v.trim(); saveDeb(); });
-    });
+    this.kuSlider(sec2.body, L("最低得分门槛", "Minimum score"), s.hybrid.minScore ?? 0, 0, 1, 0.05,
+      (v) => { s.hybrid.minScore = v; saveDeb(); }, (v) => v.toFixed(2), 110);
+    const ext = sec2.body.createEl("details", { cls: "ku-advanced" });
+    ext.createEl("summary", { text: L("高级：外部 Reranker（可选）", "Advanced: External reranker (optional)") });
+    const eb = ext.createDiv({ cls: "ku-advanced-body" });
+    eb.createDiv({ cls: "ku-note", text: L("填写兼容 /rerank 的 HTTP 地址；留空仅用本地重排，失败自动回退。", "HTTP /rerank compatible endpoint; leave empty for local-only scoring with automatic fallback.") });
+    const ep = eb.createEl("input", { type: "text", cls: "ku-input" });
+    ep.placeholder = "https://…/rerank"; ep.value = s.hybrid.externalRerankEndpoint || "";
+    ep.addEventListener("change", () => { s.hybrid.externalRerankEndpoint = ep.value.trim(); saveDeb(); });
+    const em = eb.createEl("input", { type: "text", cls: "ku-input" });
+    em.placeholder = "bge-reranker-v2-m3"; em.value = s.hybrid.externalRerankModel || "";
+    em.addEventListener("change", () => { s.hybrid.externalRerankModel = em.value.trim(); saveDeb(); });
 
-    heading(L("分层记忆与知识导出", "Layered memory & OKF export"));
-    S().setName(L("启用分层记忆注入", "Enable layered memory injection")).setDesc(L("只读水合五类记忆笔记，去重后注入系统提示。", "Read-only hydration of the five memory files into context."))
-      .addToggle((tg) => tg.setValue(s.memoryLayers.enabled !== false).onChange(async (v) => { s.memoryLayers.enabled = v; await save(); }));
-    S().setName(L("记忆注入预算（token）", "Memory token budget")).addText((tx) => {
-      tx.setValue(String(s.memoryLayers.budgetTokens ?? 600));
-      tx.onChange((v) => { s.memoryLayers.budgetTokens = int(v, 600, 100, 4000); saveDeb(); });
-    });
-    S().setName(L("OKF 导出目录", "OKF export folder")).setDesc(L("派生产物目录；默认不覆盖 latest/。", "Derived output folder; keeps latest/ intact."))
-      .addText((tx) => { tx.setValue(s.okfExportDir).onChange((v) => { s.okfExportDir = normalizeFolder(v) || "06-Exports/OKF-Bundles/core-v2"; saveDeb(); }); });
-    S().setName(L("导出 OKF v0.3 知识包", "Export OKF v0.3 bundle")).addButton((b) => b.setButtonText(L("立即导出", "Export now")).onClick(async () => {
+    // 3. Layered memory injection (read-only)
+    const sec3 = this.kuSection(body, "◈",
+      L("分层记忆注入", "Layered Memory Injection"),
+      L("只读水合五类记忆笔记并去重注入系统提示，不会写回用户数据。", "Read-only hydration of five memory files into context; never writes user data."),
+      null,
+      (head) => this.kuSwitch(head.createDiv({ cls: "ku-row-control" }), s.memoryLayers.enabled !== false, async (v) => {
+        s.memoryLayers.enabled = v; await save();
+      }, L("启用分层记忆注入", "Enable layered memory injection")));
+    const mcall = sec3.body.createDiv({ cls: "ku-callout" });
+    mcall.createSpan({ cls: "ku-callout-icon", text: "✎" });
+    const mtext = mcall.createDiv();
+    mtext.createEl("strong", { text: L("一行结论一行，直接在 Markdown 中编辑", "One conclusion per line, edit Markdown directly") });
+    mtext.createSpan({ text: L("只读水合 02-Memory/ 下的五类记忆笔记，不写用户数据。", "Read-only hydration from 02-Memory/; never writes user data.") });
+    this.kuSlider(sec3.body, L("记忆注入预算", "Memory token budget"), s.memoryLayers.budgetTokens ?? 600, 100, 4000, 100,
+      (v) => { s.memoryLayers.budgetTokens = v; saveDeb(); }, (v) => String(v), 110);
+
+    // 4. OKF v0.3 derived bundle export
+    const sec4 = this.kuSection(body, "⇩",
+      L("OKF v0.3 知识包导出", "OKF v0.3 Bundle Export"),
+      L("生成可移植的知识包派生产物，供外部 Agent 读取。", "Build a portable derived bundle for external agents."),
+      (titleEl) => titleEl.createSpan({ cls: "ku-tag is-success", text: "OKF v0.3" }));
+    const row4 = sec4.body.createDiv({ cls: "ku-row" });
+    const main4 = row4.createDiv({ cls: "ku-row-main" });
+    main4.style.flex = "1 1 240px";
+    main4.createEl("strong", { text: L("导出目录", "Export folder") });
+    main4.createEl("small", { text: L("默认 core-v2，不会覆盖 latest/ 派生产物。", "Defaults to core-v2, never overwrites latest/.") });
+    const dirInp = main4.createEl("input", { type: "text", cls: "ku-input" });
+    dirInp.style.width = "100%"; dirInp.style.marginTop = "6px"; dirInp.style.fontFamily = "var(--font-monospace)";
+    dirInp.value = s.okfExportDir;
+    dirInp.addEventListener("change", () => { s.okfExportDir = normalizeFolder(dirInp.value) || "06-Exports/OKF-Bundles/core-v2"; saveDeb(); });
+    row4.createEl("button", { cls: "ku-btn is-cta", text: "⇩ " + L("立即导出", "Export now") }).addEventListener("click", async (e) => {
+      const b = e.currentTarget;
       b.setDisabled(true);
       try {
         const r = await this.plugin.runtime.exportOkfBundle();
         new Notice(r.ok ? L(`OKF 导出完成：${r.entries} 条 → ${r.dir}`, `OKF exported: ${r.entries} entries → ${r.dir}`)
           : L("OKF 导出失败：" + JSON.stringify(r.errors || []).slice(0, 300), "OKF export failed: " + JSON.stringify(r.errors || []).slice(0, 300)));
-      } catch (e) { new Notice(L("OKF 导出失败：", "OKF export failed: ") + safeError(e)); }
+      } catch (err) { new Notice(L("OKF 导出失败：", "OKF export failed: ") + safeError(err)); }
       finally { b.setDisabled(false); }
-    }));
+    });
   }
 
   renderRouterRules(body, S, save, saveDeb, profileName, L) {
     const rules = this.s.router.rules;
-    const wrap = body.createDiv({ cls: "va-core-rules" });
-    const render = () => {
+    const wrap = body.createDiv({ cls: "ku-rules" });
+    const ordered = () => rules.slice().sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    const render = async () => {
       wrap.empty();
-      rules.forEach((rule, idx) => {
-        const card = wrap.createDiv({ cls: "va-core-rule" });
-        const head = card.createDiv({ cls: "va-core-rule-head" });
-        const idInput = head.createEl("input", { type: "text", cls: "va-core-rule-id", placeholder: "rule-id" });
-        idInput.value = rule.id || "";
-        idInput.addEventListener("change", () => { rule.id = idInput.value.trim() || `rule-${idx + 1}`; saveDeb(); });
-        const del = head.createEl("button", { text: L("删除", "Remove"), cls: "va-core-rule-del" });
-        del.addEventListener("click", async () => { rules.splice(idx, 1); await save(); render(); });
-        const kw = card.createEl("input", { type: "text", cls: "va-core-rule-kw", placeholder: L("触发关键词，逗号分隔", "Trigger keywords, comma-separated") });
-        kw.value = (rule.when?.contains || []).join(", ");
-        kw.addEventListener("change", () => {
-          rule.when = rule.when || {};
-          rule.when.contains = kw.value.split(/[,，\n]+/).map((x) => x.trim()).filter(Boolean);
-          saveDeb();
+      const list = ordered();
+      list.forEach((rule, idx) => {
+        const card = wrap.createDiv({ cls: "ku-rule" + (rule.disabled ? " is-off" : "") });
+        const head = card.createDiv({ cls: "ku-rule-head" });
+        head.createSpan({ cls: "ku-grip", text: "⋮⋮" }).title = L("按优先级排序", "Ordered by priority");
+        head.createSpan({ cls: "ku-prio", text: "P" + (rule.priority ?? 0) });
+        head.createSpan({ cls: "ku-rule-name", text: rule.id }).title = rule.id;
+        this.kuSwitch(head.createDiv({ cls: "ku-row-control" }), !rule.disabled, async (v) => {
+          rule.disabled = !v; await save(); render();
+        }, rule.id);
+        const move = async (dir) => {
+          const other = list[idx + dir];
+          if (!other) return;
+          const p1 = rule.priority ?? 0, p2 = other.priority ?? 0;
+          if (p1 === p2) {
+            const i = rules.indexOf(rule), j = rules.indexOf(other);
+            rules[i] = other; rules[j] = rule;
+          } else { rule.priority = p2; other.priority = p1; }
+          await save(); render();
+        };
+        head.createEl("button", { cls: "ku-icon-btn", text: "↑", title: L("上移", "Move up") }).addEventListener("click", () => move(-1));
+        head.createEl("button", { cls: "ku-icon-btn", text: "↓", title: L("下移", "Move down") }).addEventListener("click", () => move(1));
+        head.createEl("button", { cls: "ku-icon-btn is-danger", text: "✕", title: L("删除", "Remove") }).addEventListener("click", async () => {
+          rules.splice(rules.indexOf(rule), 1); await save(); render();
         });
-        const row = card.createDiv({ cls: "va-core-rule-row" });
-        const sel = row.createEl("select", { cls: "va-core-rule-target" });
-        sel.createEl("option", { value: "", text: L("选择目标 profile", "Choose target profile") });
+        const rb = card.createDiv({ cls: "ku-rule-body" });
+        const f1 = rb.createDiv({ cls: "ku-field" });
+        f1.createSpan({ cls: "ku-field-label", text: L("包含关键词", "Contains any") });
+        const m1 = f1.createDiv({ cls: "ku-field-main" });
+        rule.when = rule.when || {};
+        if (!Array.isArray(rule.when.contains)) rule.when.contains = [];
+        this.kuChipField(m1, rule.when.contains, () => saveDeb(), L("输入关键词后回车", "Type keyword + Enter"));
+        const f2 = rb.createDiv({ cls: "ku-field" });
+        f2.createSpan({ cls: "ku-field-label", text: L("路由到", "Route to") });
+        const sel = f2.createDiv({ cls: "ku-field-main" }).createEl("select", { cls: "ku-select" });
         for (const p of this.s.profiles) sel.createEl("option", { value: p.id, text: profileName(p.id) });
         sel.value = rule.target?.profileId || "";
         sel.addEventListener("change", () => { rule.target = { ...(rule.target || {}), profileId: sel.value }; saveDeb(); });
-        const prio = row.createEl("input", { type: "number", cls: "va-core-rule-prio", placeholder: "priority" });
-        prio.value = String(rule.priority ?? 0);
-        prio.addEventListener("change", () => { rule.priority = int(prio.value, 0, 0, 100); saveDeb(); });
+        const foot = card.createDiv({ cls: "ku-rule-foot" });
+        const det = foot.createEl("details", { cls: "ku-details" });
+        det.createEl("summary", { text: L("高级条件（不包含 / 正则 / 复杂度 / 字数）", "Advanced (notContains / regex / tier / maxChars)") });
+        const w = rule.when || {};
+        const adv = [];
+        if (w.notContains && w.notContains.length) adv.push("notContains: " + w.notContains.join(", "));
+        if (w.regex) adv.push("regex: " + w.regex);
+        if (w.tier) adv.push("tier ≥ " + w.tier);
+        if (w.maxChars) adv.push("maxChars ≤ " + w.maxChars);
+        det.createDiv({ cls: "ku-note", text: adv.length ? adv.join(" · ") : "—" });
+        const prioLbl = foot.createEl("label", { cls: "ku-prio-edit" });
+        prioLbl.createSpan({ text: L("优先级", "Priority") });
+        const prio = prioLbl.createEl("input", { type: "number" });
+        prio.min = "0"; prio.max = "100"; prio.value = String(rule.priority ?? 0);
+        prio.addEventListener("change", () => { rule.priority = int(prio.value, 0, 0, 100); saveDeb(); render(); });
       });
-      const add = wrap.createEl("button", { text: L("+ 添加路由规则", "+ Add routing rule"), cls: "va-core-rule-add" });
-      add.addEventListener("click", async () => {
+      wrap.createEl("button", { cls: "ku-add-rule", text: "+ " + L("添加路由规则", "Add routing rule") }).addEventListener("click", async () => {
         rules.push({ id: `rule-${Date.now().toString(36).slice(-4)}`, priority: 0, when: { contains: [] }, target: { profileId: this.s.profiles[0]?.id || "" } });
         await save(); render();
       });
@@ -5024,7 +5264,7 @@ class KuAgentRuntime {
     this._routerSig = JSON.stringify([s.profiles?.length, r.rules, r.fallbackChain, r.timeoutMs, r.retries]);
     if (this._modelRouter && this._modelRouterSig === this._routerSig) return this._modelRouter;
     this._modelRouter = new ModelRouter({
-      profiles: s.profiles || [], rules: r.rules || [], fallbackChain: r.fallbackChain || [],
+      profiles: s.profiles || [], rules: (r.rules || []).filter((rule) => !rule.disabled), fallbackChain: r.fallbackChain || [],
       timeoutMs: r.timeoutMs || 30000, retries: r.retries ?? 2, prices: r.costPrices || {},
     });
     this._modelRouterSig = this._routerSig;
