@@ -6204,27 +6204,28 @@ class KuAgentSettingTab extends PluginSettingTab {
     const t = this.t, s = this.s, p = this.profile;
     const save = () => this.plugin.saveSettings();
     const saveDeb = () => this.plugin.saveSettingsDebounced();
+    const L = (zh, en) => this.plugin.lang === "zh" ? zh : en;
+    this.ensureCoreDefaults();
 
+    // Functional re-categorization: what it does, not which engine version introduced it.
     const tabs = [
-      { id: "agents", label: t("settings.tab.agents") },
-      { id: "core", label: this.plugin.lang === "zh" ? "核心引擎" : "Core v2" },
-      { id: "retrieval", label: t("settings.tab.retrieval") },
-      { id: "chat", label: t("settings.tab.chat") },
-      { id: "organize", label: t("settings.tab.organize") },
-      { id: "general", label: t("settings.tab.general") },
+      { id: "models", label: L("模型与路由", "Models & Routing") },
+      { id: "knowledge", label: L("知识与检索", "Knowledge & Search") },
+      { id: "memory", label: L("记忆与整理", "Memory & Organize") },
+      { id: "chat", label: L("对话与执行", "Chat & Execution") },
+      { id: "system", label: L("导出与系统", "Export & System") },
     ];
-    if (!tabs.some((x) => x.id === this.activeTab)) this.activeTab = "agents";
-    const L0 = (zh, en) => this.plugin.lang === "zh" ? zh : en;
+    if (!tabs.some((x) => x.id === this.activeTab)) this.activeTab = "models";
     const shell = containerEl.createDiv({ cls: "ku-settings" });
     const header = shell.createDiv({ cls: "ku-settings-header" });
-    header.createEl("h2", { cls: "ku-settings-title", text: L0("KU Agent 设置", "KU Agent Settings") });
-    header.createSpan({ cls: "ku-settings-sub", text: L0("人格 kuku · v1.2.0 · Core v2", "Persona kuku · v1.2.0 · Core v2") });
+    header.createEl("h2", { cls: "ku-settings-title", text: L("KU Agent 设置", "KU Agent Settings") });
+    header.createSpan({ cls: "ku-settings-sub", text: L("人格 kuku · v1.2.0 · Core v2", "Persona kuku · v1.2.0 · Core v2") });
     const ov = shell.createDiv({ cls: "ku-overview" });
     const brand = ov.createDiv({ cls: "ku-overview-brand" });
     brand.createDiv({ cls: "ku-brand-mark", text: "k" });
     const brandText = brand.createDiv();
-    brandText.createEl("strong", { text: L0("核心引擎 · Core v2", "Core v2 Engine") });
-    brandText.createSpan({ text: L0("本地优先的智能路由、离线检索与知识导出", "Local-first routing, offline retrieval & portable export") });
+    brandText.createEl("strong", { text: L("引擎状态", "Engine status") });
+    brandText.createSpan({ text: L("按功能分组管理模型、知识、记忆与执行", "Organized by function: models, knowledge, memory and execution") });
     const statuses = ov.createDiv({ cls: "ku-status-list" });
     const addStatus = (on, label, value) => {
       const st = statuses.createSpan({ cls: "ku-status" + (on ? " is-on" : "") });
@@ -6232,10 +6233,10 @@ class KuAgentSettingTab extends PluginSettingTab {
       st.createSpan({ text: label + " " });
       st.createEl("strong", { text: value });
     };
-    addStatus(!!s.router?.enabled, L0("智能路由", "Routing"), s.router?.enabled ? L0("已启用", "Enabled") : L0("已关闭", "Off"));
-    addStatus(s.hybrid?.enabled !== false, L0("离线检索", "Offline search"), s.hybrid?.enabled !== false ? L0("就绪", "Ready") : L0("已关闭", "Off"));
-    addStatus(s.memoryLayers?.enabled !== false, L0("记忆注入", "Memory"), `${s.memoryLayers?.budgetTokens ?? 600} ${L0("tokens", "tokens")}`);
-    addStatus(true, L0("OKF 导出", "OKF export"), (s.okfExportDir || "core-v2").split("/").pop());
+    addStatus(!!s.router.enabled, L("智能路由", "Routing"), s.router.enabled ? L("已启用", "Enabled") : L("已关闭", "Off"));
+    addStatus(s.hybrid.enabled !== false, L("离线检索", "Offline search"), s.hybrid.enabled !== false ? L("就绪", "Ready") : L("已关闭", "Off"));
+    addStatus(s.memoryLayers.enabled !== false, L("记忆注入", "Memory"), `${s.memoryLayers.budgetTokens ?? 600} tokens`);
+    addStatus(true, L("OKF 导出", "OKF export"), (s.okfExportDir || "core-v2").split("/").pop());
 
     const bar = shell.createDiv({ cls: "vp-settings-tabs" });
     for (const tab of tabs) {
@@ -6243,137 +6244,157 @@ class KuAgentSettingTab extends PluginSettingTab {
       b.addEventListener("click", () => { this.activeTab = tab.id; this.display(); });
     }
     const body = shell.createDiv({ cls: "vp-settings-body" });
-    const heading = (text) => body.createEl("h3", { text, cls: "vp-settings-heading" });
-    const S = () => new Setting(body);
+    const S = (host) => new Setting(host || body);
+    const card = (icon, title, desc, badge, control) => this.kuSection(body, icon, title, desc, badge, control).body;
 
-    if (this.activeTab === "core") {
-      try { this.renderCoreSettings(body, S, save, saveDeb); }
-      catch (err) {
-        body.createDiv({ cls: "va-hint va-warn", text: L0("核心引擎界面渲染失败：", "Core v2 settings failed to render: ") + safeError(err) });
-        console.error("ku-agent core settings", err);
-      }
-    } else if (this.activeTab === "agents") {
-      body.createDiv({ cls: "va-hint", text: t("va.agentsHeadingDesc") });
-      this.renderAgentManager(body);
-      body.createDiv({ cls: "va-hint", text: `⚙️ ${t("va.editingAgent")} · ${p.name}` });
-
-      heading(t("settings.sub.connection"));
-      const preset = PROVIDERS.find((x) => x.id === p.providerId);
-      S().setName(t("va.provider")).setDesc(t("va.providerDesc") + (preset && preset.hint ? "\nℹ️ " + preset.hint : "")).addDropdown((d) => {
-        for (const pr of PROVIDERS) d.addOption(pr.id, pr.label);
-        d.setValue(p.providerId).onChange(async (v) => {
-          applyProviderPreset(p, v);
-          const nextPreset = PROVIDERS.find((x) => x.id === v);
-          if (nextPreset && nextPreset.catalog) await this.plugin.adoptCatalogModel(p);
-          await save(); this.display();
+    try {
+      if (this.activeTab === "models") {
+        const c1 = card("◉", L("智能体与连接", "Agents & Connection"), t("va.agentsHeadingDesc"));
+        c1.createDiv({ cls: "va-hint", text: `${t("va.editingAgent")} · ${p.name}` });
+        this.renderAgentManager(c1);
+        const c2 = card("⚡", L("模型服务", "Provider & Endpoint"), t("settings.sub.connection"));
+        const preset = PROVIDERS.find((x) => x.id === p.providerId);
+        S(c2).setName(t("va.provider")).setDesc(t("va.providerDesc") + (preset && preset.hint ? "\nℹ️ " + preset.hint : "")).addDropdown((d) => {
+          for (const pr of PROVIDERS) d.addOption(pr.id, pr.label);
+          d.setValue(p.providerId).onChange(async (v) => {
+            applyProviderPreset(p, v);
+            const nextPreset = PROVIDERS.find((x) => x.id === v);
+            if (nextPreset && nextPreset.catalog) await this.plugin.adoptCatalogModel(p);
+            await save(); this.display();
+          });
         });
-      });
-      S().setName(t("va.baseUrl")).addText((tx) => { tx.setPlaceholder("https://api.example.com/v1").setValue(p.baseUrl).onChange(async (v) => { p.baseUrl = v.trim(); await save(); }); });
-      S().setName(t("va.apiKey")).setDesc(t("va.apiKeyDesc")).addText((tx) => { tx.inputEl.type = "password"; tx.setPlaceholder("sk-…").setValue(p.apiKey).onChange(async (v) => { p.apiKey = v.trim(); await save(); }); });
-      S().setName(t("va.proxy")).setDesc(Platform.isMobile
-        ? (this.plugin.lang === "zh" ? "⚠️ 移动端不支持本地代理，将自动使用直连。" : "⚠️ Local proxy is unavailable on mobile; direct connection will be used.") + " " + t("va.proxyDesc")
-        : t("va.proxyDesc")).addText((tx) => { tx.setDisabled(Platform.isMobile); tx.setPlaceholder("http://127.0.0.1:9000").setValue(p.proxyUrl).onChange(async (v) => { p.proxyUrl = v.trim(); await save(); }); });
-      S().setName(t("va.model")).setDesc(t("va.modelDesc")).addText((tx) => { tx.setValue(p.model).onChange(async (v) => { p.model = v.trim(); if (p.autoMaxTokens && p.providerId !== "gateway") p.maxTokens = maxOutputForModel(p.model); await save(); }); });
-      this.renderModelChips(body, p);
-      S().setName(t("settings.testConnection")).setDesc(t("settings.test.desc")).addButton((b) => b.setButtonText(t("settings.testConnection")).onClick(async () => {
-        try { const models = await this.plugin.testConnection(); new Notice(t("settings.test.ok", { n: models.length })); }
-        catch (e) { new Notice(t("settings.test.fail", { msg: safeError(e) })); }
-      }));
-
-      heading(t("settings.sub.generation"));
-      S().setName(t("va.temperature")).addSlider((sl) => { sl.setLimits(0, 2, 0.1).setValue(p.temperature).setDynamicTooltip().onChange(async (v) => { p.temperature = v; await save(); }); });
-      S().setName(t("va.autoMaxTokens")).setDesc(t("va.autoMaxTokensDesc")).addToggle((tg) => tg.setValue(p.autoMaxTokens).onChange(async (v) => { p.autoMaxTokens = v; if (v) await this.plugin.effectiveMaxTokens(p); await save(); this.display(); }));
-      S().setName(t("va.thinkingBudget")).setDesc(t("va.thinkingBudgetDesc")).addText((tx) => { tx.setPlaceholder("2048"); tx.setValue(String(this.plugin.settings.thinkingBudget ?? 2048)); tx.onChange(async (v) => { this.plugin.settings.thinkingBudget = int(v, 2048, 0, 32768); await save(); }); });
-      if (!p.autoMaxTokens) {
-        S().setName(t("va.maxTokens")).setDesc(t("va.maxTokensDesc")).addText((tx) => { tx.setValue(String(p.maxTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n > 0) { p.maxTokens = n; await save(); } }); });
-      } else {
-        body.createDiv({ cls: "va-hint", text: p.providerId === "gateway" ? t("va.maxTokensAutoGateway") : t("va.maxTokensAuto", { model: p.model, n: maxOutputForModel(p.model) }) });
-      }
-      S().setName(t("va.maxIterations")).addText((tx) => { tx.setValue(String(p.maxIterations)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 50) { p.maxIterations = n; await save(); } }); });
-    } else if (this.activeTab === "retrieval") {
-      const listId = "vp-embed-models-" + Math.random().toString(36).slice(2, 8);
-      const dl = body.createEl("datalist"); dl.id = listId;
-      S().setName(t("settings.embeddingModel")).setDesc(t("settings.embeddingModel.desc")).addText((tx) => {
-        tx.setPlaceholder("qwen3-embedding-8b").setValue(s.embeddingModel);
-        tx.inputEl.setAttribute("list", listId);
-        tx.onChange(async (v) => { s.embeddingModel = v.trim(); await this.plugin.onSettingChanged("embeddingModel"); await save(); });
-      }).addButton((b) => b.setButtonText(t("settings.pullModels")).onClick(async () => {
-        b.setDisabled(true); b.setButtonText(t("settings.pulling"));
-        try {
-          const ids = await this.plugin.testConnection();
-          const picked = ids.filter((id) => /embed/i.test(id));
-          dl.empty(); for (const id of (picked.length ? picked : ids)) dl.createEl("option", { value: id });
-          new Notice(picked.length ? t("settings.pullModels.ok", { n: picked.length }) : t("settings.pullModels.none", { n: ids.length }));
-        } catch (e) { new Notice(t("settings.test.fail", { msg: safeError(e) })); }
-        finally { b.setDisabled(false); b.setButtonText(t("settings.pullModels")); }
-      }));
-      S().setName(t("settings.embeddingBaseUrl")).setDesc(t("settings.embeddingBaseUrl.desc")).addText((tx) => { tx.setPlaceholder(this.plugin.transportCfg().embedBaseUrl).setValue(s.embeddingBaseUrl).onChange(async (v) => { s.embeddingBaseUrl = v.trim(); await save(); }); });
-      S().setName(t("settings.embeddingApiKey")).setDesc(t("settings.embeddingApiKey.desc")).addText((tx) => { tx.inputEl.type = "password"; tx.setPlaceholder("sk-…").setValue(s.embeddingApiKey).onChange(async (v) => { s.embeddingApiKey = v.trim(); await save(); }); });
-      S().setName(t("settings.testEmbedding")).setDesc(t("settings.testEmbedding.desc")).addButton((b) => b.setButtonText(t("settings.testEmbedding")).onClick(async () => {
-        b.setDisabled(true); b.setButtonText(t("settings.testing"));
-        try {
-          const r = await this.plugin.testEmbedding();
-          new Notice(t("settings.testEmbedding.ok", { model: r.model, dim: r.dim, ms: r.ms }), 8000);
-        } catch (e) { new Notice(t("settings.testEmbedding.fail", { msg: safeError(e) }), 12000); }
-        finally { b.setDisabled(false); b.setButtonText(t("settings.testEmbedding")); }
-      }));
-      S().setName(t("settings.maxInputTokens")).setDesc(t("settings.maxInputTokens.desc")).addText((tx) => { tx.setValue(String(s.maxInputTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1000 && n <= 200000) { s.maxInputTokens = n; await save(); } }); });
-      S().setName(t("settings.topK")).addSlider((sl) => { sl.setLimits(1, 20, 1).setValue(s.topK).setDynamicTooltip().onChange(async (v) => { s.topK = v; await this.plugin.onSettingChanged("topK"); await save(); }); });
-      S().setName(t("settings.similarity")).setDesc(t("settings.similarity.desc")).addSlider((sl) => { sl.setLimits(0, 0.99, 0.01).setValue(s.similarityThreshold).setDynamicTooltip().onChange(async (v) => { s.similarityThreshold = v; await this.plugin.onSettingChanged("similarityThreshold"); await save(); }); });
-      S().setName(t("settings.embedBatch")).setDesc(t("settings.embedBatch.desc")).addText((tx) => { tx.setValue(String(s.embedBatchSize)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 64) { s.embedBatchSize = n; await save(); } }); });
-      S().setName(t("settings.embedQueryPrefix")).setDesc(t("settings.embedQueryPrefix.desc")).addText((tx) => { tx.setPlaceholder("Instruct: Retrieve relevant notes\\nQuery: ").setValue(s.embedQueryPrefix).onChange(async (v) => { s.embedQueryPrefix = v; await save(); }); });
-      S().setName(t("settings.contextBudget")).setDesc(t("settings.contextBudget.desc")).addText((tx) => { tx.setValue(String(s.contextBudgetTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1000 && n <= 60000) { s.contextBudgetTokens = n; await this.plugin.onSettingChanged("contextBudgetTokens"); await save(); } }); });
-      S().setName(t("settings.excludeFolders")).addTextArea((ta) => { ta.setRows ? ta.setRows(4) : (ta.inputEl.rows = 4); ta.inputEl.addClass("vp-settings-textarea"); ta.setValue(foldersToText(s.excludeFolders)).onChange((v) => { s.excludeFolders = foldersFromText(v); this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); saveDeb(); }); });
-      S().setName(t("settings.rebuild")).setDesc(t("settings.rebuild.desc")).addButton((b) => b.setButtonText(t("settings.rebuild")).onClick(() => this.plugin.rebuildIndex("manual")));
-    } else if (this.activeTab === "chat") {
-      S().setName(t("va.autoContext")).setDesc(t("va.autoContextDesc")).addToggle((tg) => tg.setValue(p.autoContext).onChange(async (v) => { p.autoContext = v; await save(); }));
-      S().setName(t("va.autoApprove")).setDesc(t("va.autoApproveDesc")).addToggle((tg) => tg.setValue(p.autoApprove).onChange(async (v) => { p.autoApprove = v; await save(); this.display(); }));
-      if (p.autoApprove) body.createDiv({ cls: "va-hint va-warn", text: t("va.autoApproveWarn") });
-      S().setName(t("va.systemPrompt")).setDesc(t("va.systemPromptDesc")).addTextArea((ta) => { ta.inputEl.rows = 4; ta.setValue(p.systemPrompt).onChange(async (v) => { p.systemPrompt = v; await save(); }); });
-      S().setName(t("va.searchMode")).setDesc(t("va.searchModeDesc")).addDropdown((d) => {
-        d.addOption("off", t("va.searchModeOff")).addOption("auto", t("va.searchModeAuto")).addOption("native", t("va.searchModeNative")).addOption("tool", t("va.searchModeTool"));
-        d.setValue(p.searchMode).onChange(async (v) => { p.searchMode = v; await save(); this.display(); });
-      });
-      if (p.searchMode === "auto" || p.searchMode === "tool") {
-        S().setName(t("va.searchApiKey")).setDesc(t("va.searchApiKeyDesc")).addText((tx) => { tx.inputEl.type = "password"; tx.setValue(p.searchApiKey).onChange(async (v) => { p.searchApiKey = v.trim(); await save(); }); });
-        S().setName(t("va.searchMaxResults")).addText((tx) => { tx.setValue(String(p.searchMaxResults)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 20) { p.searchMaxResults = n; await save(); } }); });
-        S().setName(t("va.searchDepth")).addDropdown((d) => { d.addOption("basic", t("va.searchDepthBasic")).addOption("advanced", t("va.searchDepthAdvanced")); d.setValue(p.searchDepth).onChange(async (v) => { p.searchDepth = v; await save(); }); });
-      }
-      if (p.searchMode === "native" && !nativeSearchFor(p.providerId, p.searchMaxResults)) {
-        body.createDiv({ cls: "va-hint va-warn", text: "⚠️ " + t("va.searchUnsupported") });
-      }
-    } else if (this.activeTab === "organize") {
-      S().setName(t("settings.autoFolders")).setDesc(t("settings.autoFolders.desc")).addTextArea((ta) => { ta.inputEl.rows = 4; ta.inputEl.addClass("vp-settings-textarea"); ta.setValue(foldersToText(s.autoOrganizeFolders)).onChange((v) => { s.autoOrganizeFolders = foldersFromText(v); saveDeb(); }); });
-      S().setName(t("va.memoryNotes")).setDesc(t("va.memoryNotesDesc")).addToggle((tg) => tg.setValue(s.memoryNotes).onChange(async (v) => { s.memoryNotes = v; await save(); }));
-      S().setName(t("va.memoryLayout")).setDesc(t("va.memoryLayoutDesc")).addDropdown((d) => {
-        d.addOption("by-type", t("va.memoryLayoutByType")).addOption("single", t("va.memoryLayoutSingle"));
-        d.setValue(this.plugin.memoryLayout).onChange(async (v) => {
-          s.memoryLayout = v === "single" ? "single" : "by-type";
-          if (s.memoryLayout === "by-type" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_TYPE_FOLDER;
-          if (s.memoryLayout === "single" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_FOLDER;
-          await save(); this.display();
-        });
-      });
-      if (this.plugin.memoryLayout === "by-type") {
-        S().setName(t("va.memoryExtract")).setDesc(t("va.memoryExtractDesc")).addToggle((tg) => tg.setValue(s.memoryExtract !== false).onChange(async (v) => { s.memoryExtract = v; await save(); }));
-        S().setName(t("va.memorySemantic")).setDesc(t("va.memorySemanticDesc")).addToggle((tg) => tg.setValue(s.memorySemantic !== false).onChange(async (v) => { s.memorySemantic = v; await save(); }));
-        S().setName(t("va.migrateMemory")).setDesc(t("va.migrateMemoryDesc")).addButton((b) => b.setButtonText(t("va.migrateMemory")).setCta().onClick(async () => {
-          try {
-            const r = await this.plugin.migrateMemoryToTypes();
-            new Notice(r.migrated ? t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : t("va.migrateNothing"));
-          } catch (e) { new Notice(safeError(e)); }
+        S(c2).setName(t("va.baseUrl")).addText((tx) => { tx.setPlaceholder("https://api.example.com/v1").setValue(p.baseUrl).onChange(async (v) => { p.baseUrl = v.trim(); await save(); }); });
+        S(c2).setName(t("va.apiKey")).setDesc(t("va.apiKeyDesc")).addText((tx) => { tx.inputEl.type = "password"; tx.setPlaceholder("sk-…").setValue(p.apiKey).onChange(async (v) => { p.apiKey = v.trim(); await save(); }); });
+        S(c2).setName(t("va.proxy")).setDesc(Platform.isMobile
+          ? (L("移动端不支持本地代理，将自动使用直连。", "Local proxy is unavailable on mobile; direct connection will be used.")) + " " + t("va.proxyDesc")
+          : t("va.proxyDesc")).addText((tx) => { tx.setDisabled(Platform.isMobile); tx.setPlaceholder("http://127.0.0.1:9000").setValue(p.proxyUrl).onChange(async (v) => { p.proxyUrl = v.trim(); await save(); }); });
+        S(c2).setName(t("va.model")).setDesc(t("va.modelDesc")).addText((tx) => { tx.setValue(p.model).onChange(async (v) => { p.model = v.trim(); if (p.autoMaxTokens && p.providerId !== "gateway") p.maxTokens = maxOutputForModel(p.model); await save(); }); });
+        this.renderModelChips(c2, p);
+        S(c2).setName(t("settings.testConnection")).setDesc(t("settings.test.desc")).addButton((b) => b.setButtonText(t("settings.testConnection")).onClick(async () => {
+          try { const models = await this.plugin.testConnection(); new Notice(t("settings.test.ok", { n: models.length })); }
+          catch (e) { new Notice(t("settings.test.fail", { msg: safeError(e) })); }
         }));
+        const c3 = card("◈", L("生成参数", "Generation"), t("settings.sub.generation"));
+        S(c3).setName(t("va.temperature")).addSlider((sl) => { sl.setLimits(0, 2, 0.1).setValue(p.temperature).setDynamicTooltip().onChange(async (v) => { p.temperature = v; await save(); }); });
+        S(c3).setName(t("va.autoMaxTokens")).setDesc(t("va.autoMaxTokensDesc")).addToggle((tg) => tg.setValue(p.autoMaxTokens).onChange(async (v) => { p.autoMaxTokens = v; if (v) await this.plugin.effectiveMaxTokens(p); await save(); this.display(); }));
+        S(c3).setName(t("va.thinkingBudget")).setDesc(t("va.thinkingBudgetDesc")).addText((tx) => { tx.setPlaceholder("2048"); tx.setValue(String(s.thinkingBudget ?? 2048)); tx.onChange(async (v) => { s.thinkingBudget = int(v, 2048, 0, 32768); await save(); }); });
+        if (!p.autoMaxTokens) {
+          S(c3).setName(t("va.maxTokens")).setDesc(t("va.maxTokensDesc")).addText((tx) => { tx.setValue(String(p.maxTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n > 0) { p.maxTokens = n; await save(); } }); });
+        } else {
+          c3.createDiv({ cls: "va-hint", text: p.providerId === "gateway" ? t("va.maxTokensAutoGateway") : t("va.maxTokensAuto", { model: p.model, n: maxOutputForModel(p.model) }) });
+        }
+        S(c3).setName(t("va.maxIterations")).addText((tx) => { tx.setValue(String(p.maxIterations)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 50) { p.maxIterations = n; await save(); } }); });
+        this.renderRoutingSection(body, S, save, saveDeb);
+
+      } else if (this.activeTab === "knowledge") {
+        this.renderHybridSection(body, S, save, saveDeb);
+        const c = card("⌗", L("向量服务与索引", "Embedding & Index"), L("离线 BM25 无需填写向量服务；如需语义检索再配置下列参数。", "Offline BM25 needs no embedding API; configure below only for semantic search."));
+        const listId = "vp-embed-models-" + Math.random().toString(36).slice(2, 8);
+        const dl = c.createEl("datalist"); dl.id = listId;
+        S(c).setName(t("settings.embeddingModel")).setDesc(t("settings.embeddingModel.desc")).addText((tx) => {
+          tx.setPlaceholder("qwen3-embedding-8b").setValue(s.embeddingModel);
+          tx.inputEl.setAttribute("list", listId);
+          tx.onChange(async (v) => { s.embeddingModel = v.trim(); await this.plugin.onSettingChanged("embeddingModel"); await save(); });
+        }).addButton((b) => b.setButtonText(t("settings.pullModels")).onClick(async () => {
+          b.setDisabled(true); b.setButtonText(t("settings.pulling"));
+          try {
+            const ids = await this.plugin.testConnection();
+            const picked = ids.filter((id) => /embed/i.test(id));
+            dl.empty(); for (const id of (picked.length ? picked : ids)) dl.createEl("option", { value: id });
+            new Notice(picked.length ? t("settings.pullModels.ok", { n: picked.length }) : t("settings.pullModels.none", { n: ids.length }));
+          } catch (e) { new Notice(t("settings.test.fail", { msg: safeError(e) })); }
+          finally { b.setDisabled(false); b.setButtonText(t("settings.pullModels")); }
+        }));
+        S(c).setName(t("settings.embeddingBaseUrl")).setDesc(t("settings.embeddingBaseUrl.desc")).addText((tx) => { tx.setPlaceholder(this.plugin.transportCfg().embedBaseUrl).setValue(s.embeddingBaseUrl).onChange(async (v) => { s.embeddingBaseUrl = v.trim(); await save(); }); });
+        S(c).setName(t("settings.embeddingApiKey")).setDesc(t("settings.embeddingApiKey.desc")).addText((tx) => { tx.inputEl.type = "password"; tx.setPlaceholder("sk-…").setValue(s.embeddingApiKey).onChange(async (v) => { s.embeddingApiKey = v.trim(); await save(); }); });
+        S(c).setName(t("settings.testEmbedding")).setDesc(t("settings.testEmbedding.desc")).addButton((b) => b.setButtonText(t("settings.testEmbedding")).onClick(async () => {
+          b.setDisabled(true); b.setButtonText(t("settings.testing"));
+          try {
+            const r = await this.plugin.testEmbedding();
+            new Notice(t("settings.testEmbedding.ok", { model: r.model, dim: r.dim, ms: r.ms }), 8000);
+          } catch (e) { new Notice(t("settings.testEmbedding.fail", { msg: safeError(e) }), 12000); }
+          finally { b.setDisabled(false); b.setButtonText(t("settings.testEmbedding")); }
+        }));
+        S(c).setName(t("settings.maxInputTokens")).setDesc(t("settings.maxInputTokens.desc")).addText((tx) => { tx.setValue(String(s.maxInputTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1000 && n <= 200000) { s.maxInputTokens = n; await save(); } }); });
+        S(c).setName(t("settings.topK")).addSlider((sl) => { sl.setLimits(1, 20, 1).setValue(s.topK).setDynamicTooltip().onChange(async (v) => { s.topK = v; await this.plugin.onSettingChanged("topK"); await save(); }); });
+        S(c).setName(t("settings.similarity")).setDesc(t("settings.similarity.desc")).addSlider((sl) => { sl.setLimits(0, 0.99, 0.01).setValue(s.similarityThreshold).setDynamicTooltip().onChange(async (v) => { s.similarityThreshold = v; await this.plugin.onSettingChanged("similarityThreshold"); await save(); }); });
+        S(c).setName(t("settings.embedBatch")).setDesc(t("settings.embedBatch.desc")).addText((tx) => { tx.setValue(String(s.embedBatchSize)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 64) { s.embedBatchSize = n; await save(); } }); });
+        S(c).setName(t("settings.embedQueryPrefix")).setDesc(t("settings.embedQueryPrefix.desc")).addText((tx) => { tx.setPlaceholder("Instruct: Retrieve relevant notes\\nQuery: ").setValue(s.embedQueryPrefix).onChange(async (v) => { s.embedQueryPrefix = v.trim(); await save(); }); });
+        S(c).setName(t("settings.contextBudget")).setDesc(t("settings.contextBudget.desc")).addText((tx) => { tx.setValue(String(s.contextBudgetTokens)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1000 && n <= 60000) { s.contextBudgetTokens = n; await this.plugin.onSettingChanged("contextBudgetTokens"); await save(); } }); });
+        S(c).setName(t("settings.excludeFolders")).addTextArea((ta) => { ta.setRows ? ta.setRows(4) : (ta.inputEl.rows = 4); ta.inputEl.addClass("vp-settings-textarea"); ta.setValue(foldersToText(s.excludeFolders)).onChange((v) => { s.excludeFolders = foldersFromText(v); this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); saveDeb(); }); });
+        S(c).setName(t("settings.rebuild")).setDesc(t("settings.rebuild.desc")).addButton((b) => b.setButtonText(t("settings.rebuild")).onClick(() => this.plugin.rebuildIndex("manual")));
+
+      } else if (this.activeTab === "memory") {
+        this.renderMemoryLayersSection(body, S, save, saveDeb);
+        const c1 = card("✎", L("记忆笔记与布局", "Memory Notes & Layout"), L("对话沉淀的结论写入 Markdown，可直接编辑；注入为只读水合。", "Conclusions are written as Markdown and editable; context injection is read-only."));
+        S(c1).setName(t("va.memoryNotes")).setDesc(t("va.memoryNotesDesc")).addToggle((tg) => tg.setValue(s.memoryNotes).onChange(async (v) => { s.memoryNotes = v; await save(); }));
+        S(c1).setName(t("va.memoryLayout")).setDesc(t("va.memoryLayoutDesc")).addDropdown((d) => {
+          d.addOption("by-type", t("va.memoryLayoutByType")).addOption("single", t("va.memoryLayoutSingle"));
+          d.setValue(this.plugin.memoryLayout).onChange(async (v) => {
+            s.memoryLayout = v === "single" ? "single" : "by-type";
+            if (s.memoryLayout === "by-type" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_TYPE_FOLDER;
+            if (s.memoryLayout === "single" && !normalizeFolder(s.memoryFolder)) s.memoryFolder = MEMORY_FOLDER;
+            await save(); this.display();
+          });
+        });
+        if (this.plugin.memoryLayout === "by-type") {
+          S(c1).setName(t("va.memoryExtract")).setDesc(t("va.memoryExtractDesc")).addToggle((tg) => tg.setValue(s.memoryExtract !== false).onChange(async (v) => { s.memoryExtract = v; await save(); }));
+          S(c1).setName(t("va.memorySemantic")).setDesc(t("va.memorySemanticDesc")).addToggle((tg) => tg.setValue(s.memorySemantic !== false).onChange(async (v) => { s.memorySemantic = v; await save(); }));
+          S(c1).setName(t("va.migrateMemory")).setDesc(t("va.migrateMemoryDesc")).addButton((b) => b.setButtonText(t("va.migrateMemory")).setCta().onClick(async () => {
+            try {
+              const r = await this.plugin.migrateMemoryToTypes();
+              new Notice(r.migrated ? t("va.migrateDone", { n: r.migrated, files: (r.written || []).join("、") }) : t("va.migrateNothing"));
+            } catch (e) { new Notice(safeError(e)); }
+          }));
+        }
+        S(c1).setName(t("settings.memoryFolder")).setDesc(t("settings.memoryFolder.desc", { file: this.plugin.memoryLayout === "by-type" ? (this.plugin.memoryFolder ? `${this.plugin.memoryFolder}/${MEMORY_TYPE_NAMES.join("|")}.md` : MEMORY_TYPE_NAMES.map((x) => memoryFileForType("", x)).join("、")) : this.plugin.memoryFilePath })).addText((tx) => { tx.setPlaceholder(`${MEMORY_STD_ROOT}（留空即按标准目录分文件）`).setValue(s.memoryFolder).onChange(async (v) => { s.memoryFolder = normalizeFolder(v) || (this.plugin.memoryLayout === "by-type" ? MEMORY_TYPE_FOLDER : MEMORY_FOLDER); await save(); }); });
+        const c2 = card("▤", L("自动整理范围", "Auto-organize Scope"), t("settings.autoFolders.desc"));
+        S(c2).setName(t("settings.autoFolders")).addTextArea((ta) => { ta.inputEl.rows = 4; ta.inputEl.addClass("vp-settings-textarea"); ta.setValue(foldersToText(s.autoOrganizeFolders)).onChange((v) => { s.autoOrganizeFolders = foldersFromText(v); saveDeb(); }); });
+
+      } else if (this.activeTab === "chat") {
+        const c1 = card("◎", L("对话行为", "Chat Behavior"), L("上下文策略、写操作审批与人格设定。", "Context, write approval and persona instructions."));
+        S(c1).setName(t("va.autoContext")).setDesc(t("va.autoContextDesc")).addToggle((tg) => tg.setValue(p.autoContext).onChange(async (v) => { p.autoContext = v; await save(); }));
+        S(c1).setName(t("va.autoApprove")).setDesc(t("va.autoApproveDesc")).addToggle((tg) => tg.setValue(p.autoApprove).onChange(async (v) => { p.autoApprove = v; await save(); this.display(); }));
+        if (p.autoApprove) c1.createDiv({ cls: "va-hint va-warn", text: t("va.autoApproveWarn") });
+        S(c1).setName(t("va.systemPrompt")).setDesc(t("va.systemPromptDesc")).addTextArea((ta) => { ta.inputEl.rows = 4; ta.setValue(p.systemPrompt).onChange(async (v) => { p.systemPrompt = v; await save(); }); });
+        const c2 = card("⌕", L("联网搜索", "Web Search"), t("va.searchModeDesc"));
+        S(c2).setName(t("va.searchMode")).setDesc(t("va.searchModeDesc")).addDropdown((d) => {
+          d.addOption("off", t("va.searchModeOff")).addOption("auto", t("va.searchModeAuto")).addOption("native", t("va.searchModeNative")).addOption("tool", t("va.searchModeTool"));
+          d.setValue(p.searchMode).onChange(async (v) => { p.searchMode = v; await save(); this.display(); });
+        });
+        if (p.searchMode === "auto" || p.searchMode === "tool") {
+          S(c2).setName(t("va.searchApiKey")).setDesc(t("va.searchApiKeyDesc")).addText((tx) => { tx.inputEl.type = "password"; tx.setValue(p.searchApiKey).onChange(async (v) => { p.searchApiKey = v.trim(); await save(); }); });
+          S(c2).setName(t("va.searchMaxResults")).addText((tx) => { tx.setValue(String(p.searchMaxResults)).onChange(async (v) => { const n = parseInt(v, 10); if (n >= 1 && n <= 20) { p.searchMaxResults = n; await save(); } }); });
+          S(c2).setName(t("va.searchDepth")).addDropdown((d) => { d.addOption("basic", t("va.searchDepthBasic")).addOption("advanced", t("va.searchDepthAdvanced")); d.setValue(p.searchDepth).onChange(async (v) => { p.searchDepth = v; await save(); }); });
+        }
+        if (p.searchMode === "native" && !nativeSearchFor(p.providerId, p.searchMaxResults)) {
+          c2.createDiv({ cls: "va-hint va-warn", text: "⚠️ " + t("va.searchUnsupported") });
+        }
+
+      } else {
+        this.renderOkfSection(body, S, save, saveDeb);
+        const c = card("⚙", L("常规", "General"), L("界面语言与启动行为。", "Language and startup behavior."));
+        S(c).setName(t("settings.language")).setDesc(t("settings.language.desc")).addDropdown((d) => {
+          d.addOption("auto", t("settings.language.auto")).addOption("zh", t("settings.language.zh")).addOption("en", t("settings.language.en"));
+          d.setValue(s.language).onChange(async (v) => { s.language = v; await this.plugin.onSettingChanged("language"); await save(); this.display(); });
+        });
+        S(c).setName(t("settings.autoOpen")).addToggle((tg) => tg.setValue(s.autoOpenSidebar).onChange(async (v) => { s.autoOpenSidebar = v; await save(); }));
       }
-      S().setName(t("settings.memoryFolder")).setDesc(t("settings.memoryFolder.desc", { file: this.plugin.memoryLayout === "by-type" ? (this.plugin.memoryFolder ? `${this.plugin.memoryFolder}/${MEMORY_TYPE_NAMES.join("|")}.md` : MEMORY_TYPE_NAMES.map((t) => memoryFileForType("", t)).join("、")) : this.plugin.memoryFilePath })).addText((tx) => { tx.setPlaceholder(`${MEMORY_STD_ROOT}（留空即按标准目录分文件）`).setValue(s.memoryFolder).onChange(async (v) => { s.memoryFolder = normalizeFolder(v) || (this.plugin.memoryLayout === "by-type" ? MEMORY_TYPE_FOLDER : MEMORY_FOLDER); await save(); }); });
-    } else {
-      S().setName(t("settings.language")).setDesc(t("settings.language.desc")).addDropdown((d) => {
-        d.addOption("auto", t("settings.language.auto")).addOption("zh", t("settings.language.zh")).addOption("en", t("settings.language.en"));
-        d.setValue(s.language).onChange(async (v) => { s.language = v; await this.plugin.onSettingChanged("language"); await save(); this.display(); });
-      });
-      S().setName(t("settings.autoOpen")).addToggle((tg) => tg.setValue(s.autoOpenSidebar).onChange(async (v) => { s.autoOpenSidebar = v; await save(); }));
+    } catch (err) {
+      body.createDiv({ cls: "va-hint va-warn", text: L("设置页渲染失败：", "Settings failed to render: ") + safeError(err) });
+      console.error("ku-agent settings", err);
     }
   }
-  // ---- UI 2.0 primitives: Obsidian DOM only, theme-variable driven, mobile-safe ----
+  L(zh, en) { return this.plugin.lang === "zh" ? zh : en; }
+  profileNameOf(id) { const p = this.s.profiles.find((x) => x.id === id); return p ? `${p.name} · ${p.model}` : id; }
+  ensureCoreDefaults() {
+    const s = this.s;
+    if (!s.hybrid) s.hybrid = { enabled: true, bm25Weight: 1, vectorWeight: 1, rerank: true, minScore: 0, externalRerankEndpoint: "", externalRerankModel: "" };
+    if (!s.router) s.router = { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} };
+    if (!s.memoryLayers) s.memoryLayers = { enabled: true, budgetTokens: 600 };
+    if (!s.okfExportDir) s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
+  }
+  // ---- UI primitives: Obsidian DOM only, theme-variable driven, mobile-safe ----
   kuSection(parent, icon, title, desc, badgeCtor, controlCtor) {
     const sec = parent.createDiv({ cls: "ku-section" });
     const head = sec.createDiv({ cls: "ku-section-head" });
@@ -6512,19 +6533,17 @@ class KuAgentSettingTab extends PluginSettingTab {
     };
     render();
   }
-
-  // Core v2 settings: model routing, hybrid retrieval, layered memory, OKF export.
+  // Compatibility entry: all Core v2 sections in one view. Functional tabs call them individually.
   renderCoreSettings(body, S, save, saveDeb) {
-    const s = this.s;
-    const L = (zh, en) => this.plugin.lang === "zh" ? zh : en;
-    const profileName = (id) => {
-      const p = s.profiles.find((x) => x.id === id);
-      return p ? `${p.name} · ${p.model}` : id;
-    };
-    if (!s.hybrid) s.hybrid = { enabled: true, bm25Weight: 1, vectorWeight: 1, rerank: true, minScore: 0, externalRerankEndpoint: "", externalRerankModel: "" };
-    if (!s.router) s.router = { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} };
-    if (!s.memoryLayers) s.memoryLayers = { enabled: true, budgetTokens: 600 };
-    if (!s.okfExportDir) s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
+    this.ensureCoreDefaults();
+    this.renderRoutingSection(body, S, save, saveDeb);
+    this.renderHybridSection(body, S, save, saveDeb);
+    this.renderMemoryLayersSection(body, S, save, saveDeb);
+    this.renderOkfSection(body, S, save, saveDeb);
+  }
+  renderRoutingSection(body, S, save, saveDeb) {
+    const s = this.s, L = (zh, en) => this.L(zh, en);
+    const profileName = (id) => this.profileNameOf(id);
 
     // 1. Smart model routing
     const sec1 = this.kuSection(body, "⇄",
@@ -6558,7 +6577,9 @@ class KuAgentSettingTab extends PluginSettingTab {
     rInp.min = "0"; rInp.max = "5"; rInp.value = String(s.router.retries ?? 2);
     rInp.addEventListener("change", () => { s.router.retries = int(rInp.value, 2, 0, 5); saveDeb(); });
 
-    // 2. Hybrid retrieval & reranking
+  }
+  renderHybridSection(body, S, save, saveDeb) {
+    const s = this.s, L = (zh, en) => this.L(zh, en);
     const sec2 = this.kuSection(body, "⌕",
       L("混合检索与重排", "Hybrid retrieval & reranking"),
       L("本地 BM25 关键词检索与向量检索融合，引用始终保留来源与得分。", "Fuse local BM25 with vector search; citations always keep source and score."),
@@ -6616,7 +6637,9 @@ class KuAgentSettingTab extends PluginSettingTab {
     em.placeholder = "bge-reranker-v2-m3"; em.value = s.hybrid.externalRerankModel || "";
     em.addEventListener("change", () => { s.hybrid.externalRerankModel = em.value.trim(); saveDeb(); });
 
-    // 3. Layered memory injection (read-only)
+  }
+  renderMemoryLayersSection(body, S, save, saveDeb) {
+    const s = this.s, L = (zh, en) => this.L(zh, en);
     const sec3 = this.kuSection(body, "◈",
       L("分层记忆注入", "Layered Memory Injection"),
       L("只读水合五类记忆笔记并去重注入系统提示，不会写回用户数据。", "Read-only hydration of five memory files into context; never writes user data."),
@@ -6632,7 +6655,9 @@ class KuAgentSettingTab extends PluginSettingTab {
     this.kuSlider(sec3.body, L("记忆注入预算", "Memory token budget"), s.memoryLayers.budgetTokens ?? 600, 100, 4000, 100,
       (v) => { s.memoryLayers.budgetTokens = v; saveDeb(); }, (v) => String(v), 110);
 
-    // 4. OKF v0.3 derived bundle export
+  }
+  renderOkfSection(body, S, save, saveDeb) {
+    const s = this.s, L = (zh, en) => this.L(zh, en);
     const sec4 = this.kuSection(body, "⇩",
       L("OKF v0.3 知识包导出", "OKF v0.3 Bundle Export"),
       L("生成可移植的知识包派生产物，供外部 Agent 读取。", "Build a portable derived bundle for external agents."),
