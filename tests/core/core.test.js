@@ -189,6 +189,18 @@ test("model-router: complexity, custom rules, cost, retry and failover", async (
   assert.equal(n, 3);
   const eAbort = new Error("aborted"); eAbort.name = "AbortError";
   assert.equal(MR.isModelErrorRetryable(eAbort), false);
+
+  // Custom model IDs (not in presets) must stay on the user's active profile by default.
+  const custom = new MR.ModelRouter({
+    profiles: [
+      { id: "a", model: "deepseek-v4.1-flash", providerId: "deepseek" },
+      { id: "b", model: "qwen3.8-flash", providerId: "qwen" },
+    ],
+    rules: [{ id: "r-code", priority: 10, when: { contains: ["重构"] }, target: { profileId: "a" } }],
+  });
+  assert.equal(custom.route("你好", { activeProfileId: "b" }).profile.id, "b");
+  assert.equal(custom.route("请重构检索模块", { activeProfileId: "b" }).ruleId, "r-code");
+  assert.equal(custom.failureChain(custom.profileById("a"))[0].id, "b");
 });
 
 test("agent-runtime: tool policy, plan validation, retries, timeout and multi-agent", async () => {

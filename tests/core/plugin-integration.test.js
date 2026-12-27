@@ -46,6 +46,8 @@ test("settings sanitization preserves core v2 defaults and custom rules", () => 
   });
   assert.equal(custom.hybrid.bm25Weight, 2);
   assert.equal(custom.router.rules.length, 1);
+  assert.equal(s.okfExportDir, "06-Exports/OKF-Bundles/core-v2");
+  assert.equal(plugin.sanitizeSettings({ okfExportDir: "06-Exports/OKF-Bundles/latest" }).okfExportDir, "06-Exports/OKF-Bundles/core-v2");
 });
 
 test("Indexer.retrieve works offline with BM25-only (no embedding API key)", async () => {

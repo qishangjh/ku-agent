@@ -1321,7 +1321,7 @@ class Indexer {
       const memPath = this.plugin.memoryFilePath;
       // by-type 布局下，分类型记忆就是普通笔记：允许被检索（用户要的就是「我的偏好是什么」能查到）。
       // 旧版单文件布局仍排除，避免整份问答原文灌进向量索引造成滚雪球。
-      const exportDir = normalizeFolder(this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/latest");
+      const exportDir = normalizeFolder(this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/core-v2");
       const notExport = (p) => !(exportDir && (p === exportDir || p.startsWith(exportDir + "/")));
       if (this.plugin.memoryLayout === "by-type") {
         return this.app.vault.getMarkdownFiles()
@@ -4752,7 +4752,7 @@ function defaultSettings() {
     hybrid: { enabled: true, bm25Weight: 1, vectorWeight: 1, rerank: true, minScore: 0, externalRerankEndpoint: "", externalRerankModel: "" },
     router: { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} },
     memoryLayers: { enabled: true, budgetTokens: 600 },
-    okfExportDir: "06-Exports/OKF-Bundles/latest",
+    okfExportDir: "06-Exports/OKF-Bundles/core-v2",
   };
 }
 function sanitizeCoreSettings(s, raw) {
@@ -4778,6 +4778,8 @@ function sanitizeCoreSettings(s, raw) {
   const m = raw.memoryLayers && typeof raw.memoryLayers === "object" ? raw.memoryLayers : {};
   s.memoryLayers = { enabled: bool(m.enabled, true), budgetTokens: int(m.budgetTokens, 600, 100, 4000) };
   s.okfExportDir = (typeof raw.okfExportDir === "string" && normalizeFolder(raw.okfExportDir)) || s.okfExportDir;
+  // 避免覆盖 12-24 由 Python 导出器生成的 latest 派生产物（含 index.md / log.md / memory/ 等）
+  if (s.okfExportDir === "06-Exports/OKF-Bundles/latest") s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
   return s;
 }
 function sanitizeSettings(raw) {
@@ -4912,7 +4914,7 @@ class KuAgentRuntime {
   }
   // Export portable OKF v0.3 bundle (derived artifact only; never touches source notes).
   async exportOkfBundle(opts = {}) {
-    const dir = normalizeFolder(opts.dir || this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/latest");
+    const dir = normalizeFolder(opts.dir || this.plugin.settings.okfExportDir || "06-Exports/OKF-Bundles/core-v2");
     const adapter = this.plugin.app.vault.adapter;
     const excluded = [...(this.plugin.settings.excludeFolders || []), dir, "05-Sources"];
     const files = this.plugin.app.vault.getMarkdownFiles()

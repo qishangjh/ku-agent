@@ -80,8 +80,10 @@ class ModelRouter {
   }
   profileById(id) { return this.profiles.find((p) => p.id === id) || null; }
   candidatesForTier(tier) {
+    // Only profiles with a known preset tier participate in automatic complexity routing;
+    // custom/unknown model IDs stay under explicit active-profile or rule control.
     const order = tier === "low" ? ["fast", "balanced", "pro"] : (tier === "medium" ? ["balanced", "fast", "pro"] : ["pro", "balanced", "fast"]);
-    return order.map((t) => this.profiles.find((p) => (MODEL_PRESETS[p.model]?.tier || "balanced") === t))
+    return order.map((t) => this.profiles.find((p) => MODEL_PRESETS[p.model]?.tier === t))
       .filter(Boolean);
   }
   route(task, opts = {}) {
@@ -102,8 +104,11 @@ class ModelRouter {
       return { profile: active, ruleId: null, reason: "pinned_active_profile", complexity, estimatedCost: estimateCost(active.model, { prompt_tokens: taskText.length, completion_tokens: 512 }, this.prices) };
     }
     const byTier = this.candidatesForTier(complexity.tier);
+    if (!byTier.length) {
+      if (!active) return { profile: null, ruleId: null, reason: "no_profile_configured", complexity, estimatedCost: null };
+      return { profile: active, ruleId: null, reason: "custom_models:active_profile", complexity, estimatedCost: estimateCost(active.model, { prompt_tokens: taskText.length, completion_tokens: 512 }, this.prices) };
+    }
     const chosen = byTier[0] || active;
-    if (!chosen) return { profile: null, ruleId: null, reason: "no_profile_configured", complexity, estimatedCost: null };
     return { profile: chosen, ruleId: null, reason: `complexity:${complexity.tier}`, complexity, estimatedCost: estimateCost(chosen.model, { prompt_tokens: taskText.length, completion_tokens: 512 }, this.prices) };
   }
   failureChain(failedProfile) {
@@ -114,6 +119,8 @@ class ModelRouter {
       const p = this.profileById(ref) || this.profiles.find((x) => x.model === ref || x.providerId === ref);
       if (p && p.id !== failedProfile?.id && !out.some((x) => x.id === p.id)) out.push(p);
     }
+    // Custom model IDs: degrade to other configured profiles in declaration order.
+    if (!out.length) for (const p of this.profiles) if (p.id !== failedProfile?.id && !out.some((x) => x.id === p.id)) out.push(p);
     return out;
   }
   async withRetry(fn, opts = {}) {
