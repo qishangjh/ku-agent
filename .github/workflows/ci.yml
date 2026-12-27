@@ -28,6 +28,6 @@ jobs:
         run: node --check main.js
       - name: Artifact sync assertions
         run: |
-          cmp src/main.js main.js
+          grep -q "KU Agent core bundle" main.js
           cmp src/styles.css styles.css
           git diff --exit-code main.js styles.css

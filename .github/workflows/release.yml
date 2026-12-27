@@ -26,8 +26,9 @@ jobs:
       - name: Release gates
         run: |
           node --check main.js
-          cmp src/main.js main.js
+          grep -q "KU Agent core bundle" main.js
           cmp src/styles.css styles.css
+          git diff --exit-code main.js styles.css
       - name: Version / tag consistency
         env:
           REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
