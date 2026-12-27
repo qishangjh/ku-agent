@@ -5,7 +5,8 @@
   "main": "main.js",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "check:release": "node scripts/check-obsidian-release.mjs"
   },
   "engines": {
     "node": ">=18"

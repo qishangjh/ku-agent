@@ -3,6 +3,8 @@ name: Build and attest release assets
 on:
   release:
     types: [published]
+  push:
+    tags: ['*']
   workflow_dispatch:
 
 permissions:
@@ -23,34 +25,36 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
-      - name: Release gates
+      - name: Obsidian marketplace release gates
+        env:
+          REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           node --check main.js
           grep -q "KU Agent core bundle" main.js
           cmp src/styles.css styles.css
           git diff --exit-code main.js styles.css
-      - name: Version / tag consistency
-        env:
-          REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
-            const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
-            const tag = String(process.env.REL_TAG || "").replace(/^v/, "");
-            const entry = versions[manifest.version];
-            const min = typeof entry === "string" ? entry : (entry && entry.minAppVersion);
-            if (pkg.version !== manifest.version) throw new Error(`package.json ${pkg.version} != manifest.json ${manifest.version}`);
-            if (tag !== manifest.version) throw new Error(`release tag ${tag} != manifest.json ${manifest.version}`);
-            if (min !== manifest.minAppVersion) throw new Error(`versions.json[${manifest.version}]=${min} != manifest.minAppVersion=${manifest.minAppVersion}`);
-            console.log(`release ${tag} verified`);
-          '
-      - name: Upload assets to the release
+          REL_TAG="$REL_TAG" npm run check:release
+      - name: Ensure GitHub release exists for tag
         env:
           GH_TOKEN: ${{ github.token }}
           REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: gh release upload "$REL_TAG" main.js manifest.json styles.css
+        run: |
+          if ! gh release view "$REL_TAG" >/dev/null 2>&1; then
+            gh release create "$REL_TAG" --title "KU Agent $REL_TAG" --generate-notes
+          fi
+      - name: Attach Obsidian plugin assets (idempotent, no clobber)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          existing="$(gh release view "$REL_TAG" --json assets --jq '.assets[].name' || true)"
+          for asset in main.js manifest.json styles.css; do
+            if printf '%s\n' "$existing" | grep -qx "$asset"; then
+              echo "asset already present: $asset"
+            else
+              gh release upload "$REL_TAG" "$asset"
+            fi
+          done
       - uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
         with:
           subject-path: |

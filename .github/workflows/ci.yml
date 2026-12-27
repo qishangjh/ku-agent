@@ -31,3 +31,4 @@ jobs:
           grep -q "KU Agent core bundle" main.js
           cmp src/styles.css styles.css
           git diff --exit-code main.js styles.css
+          npm run check:release
