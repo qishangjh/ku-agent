@@ -48,6 +48,8 @@ test("settings sanitization preserves core v2 defaults and custom rules", () => 
   assert.equal(custom.router.rules.length, 1);
   assert.equal(s.okfExportDir, "06-Exports/OKF-Bundles/core-v2");
   assert.equal(plugin.sanitizeSettings({ okfExportDir: "06-Exports/OKF-Bundles/latest" }).okfExportDir, "06-Exports/OKF-Bundles/core-v2");
+  assert.equal(typeof plugin.KuAgentSettingTab.prototype.renderCoreSettings, "function", "Core v2 settings UI must be present");
+  assert.equal(typeof plugin.KuAgentSettingTab.prototype.renderRouterRules, "function", "routing rules editor must be present");
 });
 
 test("Indexer.retrieve works offline with BM25-only (no embedding API key)", async () => {

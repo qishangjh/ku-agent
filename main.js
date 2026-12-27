@@ -6207,6 +6207,7 @@ class KuAgentSettingTab extends PluginSettingTab {
 
     const tabs = [
       { id: "agents", label: t("settings.tab.agents") },
+      { id: "core", label: this.plugin.lang === "zh" ? "核心引擎" : "Core v2" },
       { id: "retrieval", label: t("settings.tab.retrieval") },
       { id: "chat", label: t("settings.tab.chat") },
       { id: "organize", label: t("settings.tab.organize") },
@@ -6222,7 +6223,9 @@ class KuAgentSettingTab extends PluginSettingTab {
     const heading = (text) => body.createEl("h3", { text, cls: "vp-settings-heading" });
     const S = () => new Setting(body);
 
-    if (this.activeTab === "agents") {
+    if (this.activeTab === "core") {
+      this.renderCoreSettings(body, S, save, saveDeb);
+    } else if (this.activeTab === "agents") {
       body.createDiv({ cls: "va-hint", text: t("va.agentsHeadingDesc") });
       this.renderAgentManager(body);
       body.createDiv({ cls: "va-hint", text: `⚙️ ${t("va.editingAgent")} · ${p.name}` });
@@ -6343,6 +6346,142 @@ class KuAgentSettingTab extends PluginSettingTab {
       S().setName(t("settings.autoOpen")).addToggle((tg) => tg.setValue(s.autoOpenSidebar).onChange(async (v) => { s.autoOpenSidebar = v; await save(); }));
     }
   }
+  // Core v2 settings: model routing, hybrid retrieval, layered memory, OKF export.
+  // Controls are intentionally plain Obsidian Setting primitives so the UI layer can be restyled freely.
+  renderCoreSettings(body, S, save, saveDeb) {
+    const s = this.s;
+    const L = (zh, en) => this.plugin.lang === "zh" ? zh : en;
+    const heading = (text) => body.createEl("h3", { text, cls: "vp-settings-heading" });
+    const profileName = (id) => {
+      const p = s.profiles.find((x) => x.id === id);
+      return p ? `${p.name} · ${p.model}` : id;
+    };
+    if (!s.hybrid) s.hybrid = { enabled: true, bm25Weight: 1, vectorWeight: 1, rerank: true, minScore: 0, externalRerankEndpoint: "", externalRerankModel: "" };
+    if (!s.router) s.router = { enabled: false, rules: [], fallbackChain: [], timeoutMs: 30000, retries: 2, costPrices: {} };
+    if (!s.memoryLayers) s.memoryLayers = { enabled: true, budgetTokens: 600 };
+    if (!s.okfExportDir) s.okfExportDir = "06-Exports/OKF-Bundles/core-v2";
+
+    heading(L("智能模型路由", "Smart model routing"));
+    body.createDiv({ cls: "va-hint", text: L(
+      "按任务关键词/自定义规则自动选择模型；未命中规则时保持当前 profile，不误切。",
+      "Pick a model by custom rules; unmatched tasks keep your active profile.") });
+    S().setName(L("启用智能路由", "Enable smart routing")).setDesc(L(
+      "关闭后所有对话固定使用当前 active profile。",
+      "When off, all chats stay on the active profile."))
+      .addToggle((tg) => tg.setValue(!!s.router.enabled).onChange(async (v) => { s.router.enabled = v; await save(); }));
+    this.renderRouterRules(body, S, save, saveDeb, profileName, L);
+    S().setName(L("故障降级链", "Fallback chain")).setDesc(L(
+      "按顺序选择备用 profile；当前模型超时或报错时自动切换。",
+      "Ordered backup profiles when the primary model times out or fails."))
+      .addTextArea((ta) => {
+        ta.inputEl.addClass("vp-settings-textarea");
+        ta.setValue((s.router.fallbackChain || []).join("\n"));
+        ta.onChange((v) => {
+          s.router.fallbackChain = String(v).split(/[\n,，]+/).map((x) => x.trim()).filter(Boolean);
+          saveDeb();
+        });
+      });
+    body.createDiv({ cls: "va-hint", text: L("每行一个 profile ID，可用 ID：", "One profile ID per line; available: ") + s.profiles.map((p) => p.id).join("、") });
+    S().setName(L("请求超时（毫秒）", "Request timeout (ms)")).addText((tx) => {
+      tx.setValue(String(s.router.timeoutMs ?? 30000));
+      tx.onChange((v) => { s.router.timeoutMs = int(v, 30000, 1000, 300000); saveDeb(); });
+    });
+    S().setName(L("失败重试次数", "Retry attempts")).addText((tx) => {
+      tx.setValue(String(s.router.retries ?? 2));
+      tx.onChange((v) => { s.router.retries = int(v, 2, 0, 5); saveDeb(); });
+    });
+    const testWrap = body.createDiv({ cls: "va-core-route-test" });
+    const input = testWrap.createEl("input", { type: "text", placeholder: L("输入测试任务，例如：请重构检索模块", "Test task, e.g. refactor retrieval") });
+    input.addClass("va-core-route-input");
+    const out = testWrap.createDiv({ cls: "va-hint" });
+    const btn = testWrap.createEl("button", { text: L("测试路由", "Test route"), cls: "va-core-route-btn" });
+    btn.addEventListener("click", () => {
+      try {
+        const r = this.plugin.runtime.modelRouter().route(input.value.trim() || L("你好", "hello"), { activeProfileId: s.activeProfileId });
+        out.setText(L("命中：", "Selected: ") + profileName(r.profile?.id) + `（${r.reason} · ${r.complexity.tier}）`);
+      } catch (e) { out.setText(safeError(e)); }
+    });
+
+    heading(L("混合检索与重排", "Hybrid retrieval & reranking"));
+    body.createDiv({ cls: "va-hint", text: L(
+      "BM25 本地关键词检索不依赖云端 API；向量服务不可用时自动降级，引用保留来源与得分。",
+      "Local BM25 works offline; vector failures degrade gracefully, with source citations.") });
+    S().setName(L("启用混合检索", "Enable hybrid retrieval")).addToggle((tg) => tg.setValue(s.hybrid.enabled !== false).onChange(async (v) => {
+      s.hybrid.enabled = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
+    }));
+    S().setName(L("BM25 权重", "BM25 weight")).addSlider((sl) => sl.setLimits(0, 3, 0.1).setValue(s.hybrid.bm25Weight ?? 1).setDynamicTooltip().onChange(async (v) => {
+      s.hybrid.bm25Weight = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
+    }));
+    S().setName(L("向量权重", "Vector weight")).addSlider((sl) => sl.setLimits(0, 3, 0.1).setValue(s.hybrid.vectorWeight ?? 1).setDynamicTooltip().onChange(async (v) => {
+      s.hybrid.vectorWeight = v; this.plugin.indexer && this.plugin.indexer.invalidateVocabulary(); await save();
+    }));
+    S().setName(L("本地重排", "Local reranking")).setDesc(L("按词面覆盖、标题与邻近度调整排序。", "Tune order by coverage, heading and proximity."))
+      .addToggle((tg) => tg.setValue(s.hybrid.rerank !== false).onChange(async (v) => { s.hybrid.rerank = v; await save(); }));
+    S().setName(L("外部 Reranker 端点（可选）", "External reranker endpoint (optional)")).setDesc(L("填写兼容 /rerank 的 HTTP 地址；失败自动回退本地重排。", "HTTP /rerank compatible endpoint; falls back to local scoring."))
+      .addText((tx) => { tx.setPlaceholder("https://…/rerank").setValue(s.hybrid.externalRerankEndpoint || "").onChange((v) => { s.hybrid.externalRerankEndpoint = v.trim(); saveDeb(); }); });
+    S().setName(L("外部 Reranker 模型", "External reranker model")).addText((tx) => {
+      tx.setValue(s.hybrid.externalRerankModel || "").onChange((v) => { s.hybrid.externalRerankModel = v.trim(); saveDeb(); });
+    });
+
+    heading(L("分层记忆与知识导出", "Layered memory & OKF export"));
+    S().setName(L("启用分层记忆注入", "Enable layered memory injection")).setDesc(L("只读水合五类记忆笔记，去重后注入系统提示。", "Read-only hydration of the five memory files into context."))
+      .addToggle((tg) => tg.setValue(s.memoryLayers.enabled !== false).onChange(async (v) => { s.memoryLayers.enabled = v; await save(); }));
+    S().setName(L("记忆注入预算（token）", "Memory token budget")).addText((tx) => {
+      tx.setValue(String(s.memoryLayers.budgetTokens ?? 600));
+      tx.onChange((v) => { s.memoryLayers.budgetTokens = int(v, 600, 100, 4000); saveDeb(); });
+    });
+    S().setName(L("OKF 导出目录", "OKF export folder")).setDesc(L("派生产物目录；默认不覆盖 latest/。", "Derived output folder; keeps latest/ intact."))
+      .addText((tx) => { tx.setValue(s.okfExportDir).onChange((v) => { s.okfExportDir = normalizeFolder(v) || "06-Exports/OKF-Bundles/core-v2"; saveDeb(); }); });
+    S().setName(L("导出 OKF v0.3 知识包", "Export OKF v0.3 bundle")).addButton((b) => b.setButtonText(L("立即导出", "Export now")).onClick(async () => {
+      b.setDisabled(true);
+      try {
+        const r = await this.plugin.runtime.exportOkfBundle();
+        new Notice(r.ok ? L(`OKF 导出完成：${r.entries} 条 → ${r.dir}`, `OKF exported: ${r.entries} entries → ${r.dir}`)
+          : L("OKF 导出失败：" + JSON.stringify(r.errors || []).slice(0, 300), "OKF export failed: " + JSON.stringify(r.errors || []).slice(0, 300)));
+      } catch (e) { new Notice(L("OKF 导出失败：", "OKF export failed: ") + safeError(e)); }
+      finally { b.setDisabled(false); }
+    }));
+  }
+
+  renderRouterRules(body, S, save, saveDeb, profileName, L) {
+    const rules = this.s.router.rules;
+    const wrap = body.createDiv({ cls: "va-core-rules" });
+    const render = () => {
+      wrap.empty();
+      rules.forEach((rule, idx) => {
+        const card = wrap.createDiv({ cls: "va-core-rule" });
+        const head = card.createDiv({ cls: "va-core-rule-head" });
+        const idInput = head.createEl("input", { type: "text", cls: "va-core-rule-id", placeholder: "rule-id" });
+        idInput.value = rule.id || "";
+        idInput.addEventListener("change", () => { rule.id = idInput.value.trim() || `rule-${idx + 1}`; saveDeb(); });
+        const del = head.createEl("button", { text: L("删除", "Remove"), cls: "va-core-rule-del" });
+        del.addEventListener("click", async () => { rules.splice(idx, 1); await save(); render(); });
+        const kw = card.createEl("input", { type: "text", cls: "va-core-rule-kw", placeholder: L("触发关键词，逗号分隔", "Trigger keywords, comma-separated") });
+        kw.value = (rule.when?.contains || []).join(", ");
+        kw.addEventListener("change", () => {
+          rule.when = rule.when || {};
+          rule.when.contains = kw.value.split(/[,，\n]+/).map((x) => x.trim()).filter(Boolean);
+          saveDeb();
+        });
+        const row = card.createDiv({ cls: "va-core-rule-row" });
+        const sel = row.createEl("select", { cls: "va-core-rule-target" });
+        sel.createEl("option", { value: "", text: L("选择目标 profile", "Choose target profile") });
+        for (const p of this.s.profiles) sel.createEl("option", { value: p.id, text: profileName(p.id) });
+        sel.value = rule.target?.profileId || "";
+        sel.addEventListener("change", () => { rule.target = { ...(rule.target || {}), profileId: sel.value }; saveDeb(); });
+        const prio = row.createEl("input", { type: "number", cls: "va-core-rule-prio", placeholder: "priority" });
+        prio.value = String(rule.priority ?? 0);
+        prio.addEventListener("change", () => { rule.priority = int(prio.value, 0, 0, 100); saveDeb(); });
+      });
+      const add = wrap.createEl("button", { text: L("+ 添加路由规则", "+ Add routing rule"), cls: "va-core-rule-add" });
+      add.addEventListener("click", async () => {
+        rules.push({ id: `rule-${Date.now().toString(36).slice(-4)}`, priority: 0, when: { contains: [] }, target: { profileId: this.s.profiles[0]?.id || "" } });
+        await save(); render();
+      });
+    };
+    render();
+  }
+
   renderAgentManager(container) {
     const t = this.t, plugin = this.plugin;
     const wrap = container.createDiv({ cls: "va-agents-setting" });
@@ -7430,4 +7569,5 @@ module.exports.ToolPolicy = ToolPolicy;
 module.exports.TaskPlanner = TaskPlanner;
 module.exports.AgentRuntimeCore = AgentRuntimeCore;
 module.exports.KuAgentRuntime = KuAgentRuntime;
+module.exports.KuAgentSettingTab = KuAgentSettingTab;
 module.exports.MultiAgentOrchestrator = MultiAgentOrchestrator;

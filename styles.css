@@ -374,3 +374,19 @@
   .vp-root.vp-chatgpt .vp-discussion-toggle { gap:4px; }
   .vp-root.vp-chatgpt .vp-discussion-toggle span { font-size:10px; }
 }
+
+/* Core v2 settings (routing / hybrid / memory / OKF) — baseline layout; UI refactor may replace */
+.va-core-rules { display:flex; flex-direction:column; gap:8px; margin:8px 0 12px; }
+.va-core-rule { display:flex; flex-direction:column; gap:6px; padding:10px; border:1px solid var(--vp-line); border-radius:10px; background:var(--vp-surface); }
+.va-core-rule-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.va-core-rule-id { flex:1; min-width:0; font-size:12px; }
+.va-core-rule-del { font-size:11px; padding:2px 8px; cursor:pointer; }
+.va-core-rule-kw { width:100%; font-size:12px; }
+.va-core-rule-row { display:flex; align-items:center; gap:8px; }
+.va-core-rule-target { flex:1; min-width:0; font-size:12px; }
+.va-core-rule-prio { width:72px; font-size:12px; }
+.va-core-rule-add { align-self:flex-start; font-size:12px; padding:4px 10px; cursor:pointer; }
+.va-core-route-test { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 12px; }
+.va-core-route-input { flex:1; min-width:180px; font-size:12px; }
+.va-core-route-btn { font-size:12px; padding:4px 10px; cursor:pointer; }
+.va-core-route-test .va-hint { flex-basis:100%; }
