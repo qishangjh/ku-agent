@@ -23,7 +23,7 @@ function textResult(obj) { return { content: [{ type: "text", text: typeof obj =
 function errorResult(msg) { return { content: [{ type: "text", text: String(msg) }], isError: true }; }
 
 function createMcpServer(store, opts = {}) {
-  const info = { name: "ku-agent-memory", version: "1.3.2" };
+  const info = { name: "ku-agent-memory", version: "1.3.3" };
   const protocolVersion = "2024-11-05";
 
   async function callTool(name, args = {}) {

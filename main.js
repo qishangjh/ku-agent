@@ -4117,7 +4117,38 @@ const MEMORY_TARGETS = {
   目标: { dir: "02-Memory/Long-Term", file: "目标.md", type: "Memory", category: "goal", uid: "ku-agent-memory-goals", desc: "长期目标与仍在追踪的意图。" },
 };
 const MEMORY_INDEX_PATH = "02-Memory/_索引.md";
+const MEMORY_INDEX_COLS = ["日期", "类型", "结论", "ID"];
 const MEMORY_STD_ROOT = "02-Memory";        // 索引与旧版兼容位使用的默认记忆根
+
+// 流水行的确定性拼装：`| 日期 | 类型 | 结论(≤60字, 截断带…) | id |`。
+// 日期取该条记忆的 created（不是写入时刻），保证同一 id 重落时流水不漂移。
+function memoryIndexRow(fact) {
+  const t = memoryTypeOf(fact && fact.category);
+  const id = String(fact && fact.id || "");
+  if (!id) return "";
+  if (!/^mf_[A-Za-z0-9_]+$/.test(id)) return "";
+  const clean = sanitizeMemoryContent(fact && fact.content);
+  if (!clean) return "";
+  const row = `| ${fmtDate(num(fact.created, Date.now()))} | ${t} | ${clip(clean, 60).replace(/\|/g, "\\|")} | \`${id}\` |`;
+  return row;
+}
+// 把一行流水插进 `# 记忆写入流水` 表格：有表头就插在其后并保留表头/分隔行，没有就在文末补表头。
+// 返回 null 表示文件里已经有这一行（幂等，重复调用不重复追加）。
+function insertMemoryIndexRow(text, row) {
+  if (!row) return null;
+  const lines = String(text ?? "").split(/\r?\n/);
+  for (const l of lines) if (l.includes(row)) return null;
+  let lastRow = -1;
+  for (let i = 0; i < lines.length; i++) if (/^\|\s/.test(lines[i])) lastRow = i;
+  if (lastRow >= 0) { lines.splice(lastRow + 1, 0, row); return lines.join("\n").replace(/\n{3,}/g, "\n\n"); }
+  const head = `| ${MEMORY_INDEX_COLS.join(" | ")} |`;
+  const sep = `|${MEMORY_INDEX_COLS.map(() => "---").join("|")}|`;
+  const body = lines.join("\n").replace(/\s*$/, "");
+  return `${body}${body ? "\n\n" : ""}${head}\n${sep}\n${row}\n`;
+}
+function memoryIndexDoc(row) {
+  return `---\ntype: Memory\ntitle: 记忆写入流水\ndescription: ku-agent 每次沉淀或更新记忆后追加一行，指向所在笔记与记录 ID。\ntags:\n  - ai-memory\n  - ku-agent\nsources:\n  - resource: '${MEMORY_ACTOR}'\n    title: KU Agent 对话自动沉淀\n    created: '${fmtDate(Date.now())}'\ngenerated:\n  by: '${MEMORY_ACTOR}'\n  at: '${rfc3339(Date.now())}'\nstatus: draft\nx-personal:\n  uid: ku-agent-memory-index\n  category: index\n  scope: global\n  sensitivity: private\n  updated: '${fmtDate(Date.now())}'\n---\n\n# 记忆写入流水\n\n> 五行以内看懂：哪天写了什么结论、落在哪个类型文件、记录 ID 是多少。\n> 想彻底忘掉一条：去对应类型文件删那一行，然后到这里删对应行。\n\n| ${MEMORY_INDEX_COLS.join(" | ")} |\n|${MEMORY_INDEX_COLS.map(() => "---").join("|")}|\n${row}\n`;
+}
 const MEMORY_ACTOR = "tool:ku-agent";
 const REVIEW_LADDER_DAYS = [1, 2, 4, 7, 15, 30, 60, 120, 240];
 const DAY_MS = 86400000, DECAY = -Math.log(0.9);
@@ -7682,26 +7713,20 @@ class KuAgentPlugin extends Plugin {
   appendMemoryIndex(type, fact) { return this.enqueueMemoryWrite(() => this._appendMemoryIndexImpl(type, fact)); }
   async _appendMemoryIndexImpl(type, fact) {
     try {
-      const clean = sanitizeMemoryContent(fact && fact.content);
-      if (!clean) return;
       const path = this.memoryIndexPath;
-      const t = memoryTypeOf(type);
-      const row = `| ${fmtDate(Date.now())} | ${t} | ${clip(clean, 60).replace(/\|/g, "\\|")} | \`${fact.id}\` |`;
+      const row = memoryIndexRow({ ...(fact || {}), category: type });
+      if (!row) return;
       const dir = path.slice(0, path.lastIndexOf("/"));
       if (dir && !this.app.vault.getAbstractFileByPath(dir)) { try { await this.app.vault.createFolder(dir); } catch (_) { /* exists */ } }
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file instanceof TFile) {
         const cur = await this.app.vault.cachedRead(file);
-        if (cur.includes(`\`${fact.id}\``)) return;
-        // 必须插在最后一行表格数据之后：文件尾部常还有别的小节，直接追加会把表格打断
-        const lines = cur.split(/\r?\n/);
-        let last = -1;
-        for (let i = lines.length - 1; i >= 0; i--) if (/^\|\s/.test(lines[i])) { last = i; break; }
-        if (last < 0) lines.push(row); else lines.splice(last + 1, 0, row);
-        await this.app.vault.modify(file, lines.join("\n").replace(/\n{3,}/g, "\n\n"));
+        const next = insertMemoryIndexRow(cur, row);
+        if (next == null) return;   // 已有这一行（幂等）
+        await this.app.vault.modify(file, next);
         return;
       }
-      await this.app.vault.create(path, `---\ntype: Memory\ntitle: 记忆写入流水\ndescription: ku-agent 每次沉淀或更新记忆后追加一行，指向所在笔记与记录 ID。\ntags:\n  - ai-memory\n  - ku-agent\nsources:\n  - resource: '${MEMORY_ACTOR}'\n    title: KU Agent 对话自动沉淀\ngenerated:\n  by: '${MEMORY_ACTOR}'\n  at: '${rfc3339(Date.now())}'\nstatus: draft\nx-personal:\n  uid: ku-agent-memory-index\n  category: index\n  scope: global\n  sensitivity: private\n  updated: '${fmtDate(Date.now())}'\n---\n\n# 记忆写入流水\n\n| 日期 | 类型 | 结论 | ID |\n|---|---|---|---|\n${row}\n`);
+      await this.app.vault.create(path, memoryIndexDoc(row));
     } catch (_) { /* 索引只是便利，失败不影响记忆 */ }
   }
   normalizeMemoryTypeFolderSetting() {
@@ -7960,6 +7985,8 @@ module.exports.withAbort = withAbort;
 module.exports.copyText = copyText;
 module.exports.isDangerousWrite = isDangerousWrite;
 module.exports.sanitizeMemoryContent = sanitizeMemoryContent;
+module.exports.memoryIndexRow = memoryIndexRow;
+module.exports.insertMemoryIndexRow = insertMemoryIndexRow;
 module.exports.wrapToolResult = wrapToolResult;
 module.exports.makeRequestUrlFetch = makeRequestUrlFetch;
 module.exports.SECRET_IN_ERR_RE = SECRET_IN_ERR_RE;

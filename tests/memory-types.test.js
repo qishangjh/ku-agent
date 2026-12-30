@@ -161,3 +161,19 @@ test("memoryConclusionPrompt 明确类型枚举、条数上限与禁存密钥", 
   assert.ok(en.includes("preference"));
   assert.ok(!en.includes("已存在的记忆甲"));
 });
+
+test("记忆写入流水：行拼装含 created 日期与类型，插入表格末尾且同 id 幂等", () => {
+  const row = api.memoryIndexRow({ id: "mf_x1", category: "偏好", content: "用户偏好本地模型。", created: Date.parse("2026-12-30") });
+  assert.ok(row.startsWith("| 2026-12-30 | 偏好 |"), "row carries created date and type");
+  assert.ok(row.endsWith("| `mf_x1` |"));
+  assert.equal(api.memoryIndexRow({ id: "bad-id", content: "x。" }), "", "non-mf id rejected");
+  assert.equal(api.memoryIndexRow({ id: "mf_y", category: "事实", content: "" }), "", "empty content rejected");
+  const head = "# 记忆写入流水\n\n| 日期 | 类型 | 结论 | ID |\n|---|---|---|---|\n| 2026-12-24 | 偏好 | 旧条目。 | `mf_old` |\n\n尾注段落。\n";
+  const first = api.insertMemoryIndexRow(head, row);
+  assert.ok(first.indexOf("mf_old") < first.indexOf("mf_x1"), "new row lands after the last table row");
+  assert.ok(first.trimEnd().endsWith("尾注段落。"), "trailing prose stays after the table");
+  assert.equal(api.insertMemoryIndexRow(first, row), null, "same row is not appended twice");
+  const tail = api.insertMemoryIndexRow("# 记忆写入流水\n", row);
+  assert.ok(tail.includes("| 日期 | 类型 | 结论 | ID |"), "missing header is recreated");
+  assert.ok(tail.includes("`mf_x1`"));
+});

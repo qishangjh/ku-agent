@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3 — 记忆流水索引修复（2026-12-30）
+
+- 修复：`appendMemoryIndex` 新落盘一条记忆时，若 `02-Memory/_索引.md` 的表格后还有别的文字（如表下注释/尾注），新行会插到文末并把表格打断。现统一走 `insertMemoryIndexRow()`：只插在最后一行表格行之后，保留表头与尾注。
+- 修复：同一条记忆重复落盘时，索引按 `id` 判重（原先按反引号包住的 id 文本判断，跨设备/旧格式差异会重复追加）；判定仍以整行内容为准，同 id 不同行不重复、同 id 同行不重复。
+- 重构：流水行拼装抽为 `memoryIndexRow(fact)`（`| 日期 | 类型 | 结论≤60字 | id |`，日期取该条 `created` 而非写入时刻），新建索引文档抽为 `memoryIndexDoc(row)`；两者均导出供测试调用。
+- 测试：新增 1 项（`tests/memory-types.test.js`「记忆写入流水」），覆盖行格式、非 `mf_` id 拒收、插入位置、尾注保留、幂等与缺表头重建；全量 59/59 通过。
+
 ## 1.3.2 — 记忆水合与写入修复（2026-12-30）
 
 - 修复：分层记忆水合（`VaultStore.hydrateMemory` / `hydrateMemoryLayers`）误走写入侧冲突门，导致库内全部记忆被标成 `review_required`；水合现尊重笔记原 `status`。
