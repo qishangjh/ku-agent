@@ -162,7 +162,15 @@ test("VaultStore: appendMemory writes one line in vault format and is read-only 
     assert.equal(lines.length, 2, "append keeps the existing line and adds exactly one");
     assert.ok(lines[1].includes("<!-- id=mf_") && lines[1].includes("created=") && lines[1].includes("source="));
     assert.ok(!lines[1].includes("status="), "machine-written lines carry no status field");
+    // 刚落的这一行立刻可被水合到（未 sync 之前 notes 里没有该文件）
+    assert.ok(store.memory.all().some((m) => m.id === res.id), "append is immediately searchable via memory.all()");
     await store.sync();
     assert.equal(store.memory.all().length, 2);
+    const idx = store.appendMemoryIndex(res.id);
+    assert.equal(idx.ok, true);
+    assert.equal(idx.path, "02-Memory/_索引.md");
+    const indexText = fs.readFileSync(path.join(dir, "02-Memory", "_索引.md"), "utf8");
+    assert.ok(indexText.includes("`" + res.id + "`"), "memory index row carries the new id");
+    assert.equal(store.appendMemoryIndex(res.id).skipped, "exists", "same id is not indexed twice");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

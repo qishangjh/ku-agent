@@ -167,10 +167,39 @@ class VaultStore {
     const sep = !text ? "" : (text.endsWith("\n") ? "\n" : "\n\n");
     const chunk = confirmed ? `${sep}## 待合并更新\n\n${line}\n` : `${sep}${line}\n`;
     fs.writeFileSync(full, text + chunk, "utf8");
+    const written = fs.readFileSync(full, "utf8");
     const note = this.notes.get(rel);
-    if (note) note.content = fs.readFileSync(full, "utf8");
+    if (note) note.content = written;
+    // 没有预建笔记（未 sync 或新文件）时，先登记进 notes，水合才能读到刚落盘的这一行
+    else this.notes.set(rel, { path: rel, mtimeMs: Date.now(), hash: HR.contentHashForChunk("", written), content: written, frontmatter: {}, body: written });
     this.hydrateMemory();
     return { ok: true, id: entry.id, path: rel, appended: line };
+  }
+  // 写入流水：MCP / Gateway 新增一条记忆后，向 02-Memory/_索引.md 追加一行（同 CLI 流水口径）。
+  // 幂等：同一 id 已有流水就跳过；索引文件缺失时按记忆流水模板新建。
+  appendMemoryIndex(id) {
+    const entry = this.memory.all().find((e) => e.id === id);
+    if (!entry) return { ok: false, reason: "not_found" };
+    const rel = "02-Memory/_索引.md";
+    const full = safeJoin(this.root, rel);
+    if (!full) return { ok: false, reason: "bad_path" };
+    const type = entry.layer === "preference" ? "偏好"
+      : entry.layer === "session" ? "经验"
+      : entry.layer === "project" ? "目标"
+      : (entry.type === "Decision" ? "决定" : "事实");
+    const row = `| ${entry.created || new Date().toISOString().slice(0, 10)} | ${type} | ${String(entry.content).slice(0, 60).replace(/\|/g, "\\|")} | \`${entry.id}\` |`;
+    let text = "";
+    try { text = fs.readFileSync(full, "utf8"); } catch (_) { text = ""; }
+    if (text.includes(`\`${entry.id}\``)) return { ok: true, skipped: "exists", path: rel };
+    const lines = text.split(/\r?\n/);
+    let lastRow = -1;
+    for (let i = 0; i < lines.length; i++) if (/^\|\s/.test(lines[i])) lastRow = i;
+    if (lastRow >= 0) lines.splice(lastRow + 1, 0, row);
+    else {
+      lines.push("| 日期 | 类型 | 结论 | ID |", "|---|---|---|---|", row);
+    }
+    fs.writeFileSync(full, lines.join("\n").replace(/\n{3,}/g, "\n\n") + (text.endsWith("\n") ? "" : "\n"), "utf8");
+    return { ok: true, path: rel, row };
   }
   async search(query, opts = {}) {
     if (!this.retriever) await this.sync();

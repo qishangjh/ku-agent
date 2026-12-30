@@ -2,6 +2,8 @@
 
 ## 1.3.3 — 记忆流水索引修复（2026-12-30）
 
+- 修复：`appendMemory()` 刚落盘的一行读不到 —— 若该记忆文件此前不在 `notes` 里（未 `sync` 或文件是新建的），`hydrateMemory()` 会跳过它，`memory.all()` / `appendMemoryIndex()` 都找不到新条目。现在写完顺手把文件登记进 `notes`，落盘即可被检索与登记流水。
+- 新增：`VaultStore.appendMemoryIndex(id)` —— MCP `ku_memory_add` 与 Gateway `POST /memory` 写入成功后，向 `02-Memory/_索引.md` 的流水表追加一行（`| 日期 | 类型 | 结论 | ID |`，插在最后一行表格之后，同 id 幂等；缺表头/缺文件时按模板补齐）。
 - 修复：`appendMemoryIndex` 新落盘一条记忆时，若 `02-Memory/_索引.md` 的表格后还有别的文字（如表下注释/尾注），新行会插到文末并把表格打断。现统一走 `insertMemoryIndexRow()`：只插在最后一行表格行之后，保留表头与尾注。
 - 修复：同一条记忆重复落盘时，索引按 `id` 判重（原先按反引号包住的 id 文本判断，跨设备/旧格式差异会重复追加）；判定仍以整行内容为准，同 id 不同行不重复、同 id 同行不重复。
 - 重构：流水行拼装抽为 `memoryIndexRow(fact)`（`| 日期 | 类型 | 结论≤60字 | id |`，日期取该条 `created` 而非写入时刻），新建索引文档抽为 `memoryIndexDoc(row)`；两者均导出供测试调用。

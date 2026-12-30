@@ -75,6 +75,7 @@ function createGateway(store, opts = {}) {
           content: body.content, layer: body.layer, source: body.source || "gateway",
           tags: body.tags, confidence: body.confidence, importance: body.importance,
         });
+        if (added.ok) store.appendMemoryIndex(added.id);
         return send(res, added.ok ? 201 : 400, added, req);
       }
       if (method === "GET" && pathname === "/okf/export") {

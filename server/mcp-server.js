@@ -42,6 +42,7 @@ function createMcpServer(store, opts = {}) {
           content: args.content, layer: args.layer, source: args.source || "mcp",
           tags: args.tags, confidence: args.confidence, importance: args.importance,
         });
+        if (res.ok) store.appendMemoryIndex(res.id);
         return res.ok ? textResult(res) : errorResult(`memory rejected: ${res.reason}`);
       }
       case "ku_okf_export": {
