@@ -5437,7 +5437,11 @@ class KuAgentRuntime {
         const text = await adapter.read(p);
         for (const line of text.split(/\r?\n/)) {
           const entry = parseVaultMemoryLine(line, type);
-          if (entry && entry.id && entry.content) store.add({ ...entry, source: entry.source || "vault" });
+          if (entry && entry.id && entry.content) {
+            // Hydration is a read: keep the note's own status instead of the write-side conflict gate.
+            entry.status = entry.status || "draft";
+            store.add({ ...entry, source: entry.source || "vault" });
+          }
         }
       } catch (_) { /* ignore unreadable memory note */ }
     }

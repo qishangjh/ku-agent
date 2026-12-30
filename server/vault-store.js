@@ -12,7 +12,11 @@ const ML = require("../src/core/memory-layers.js");
 const MR = require("../src/core/model-router.js");
 const AR = require("../src/core/agent-runtime.js");
 
-const DEFAULT_EXCLUDES = [".obsidian", ".git", ".trash", ".cache", "05-Sources", "06-Exports", "00-System/vendor", "node_modules"];
+const DEFAULT_EXCLUDES = [
+  ".obsidian", ".git", ".trash", ".cache", "05-Sources", "06-Exports",
+  "00-System/vendor", "00-System/Logs", "00-System/插件备份", "node_modules",
+  "backups", "04-Projects", "deliverables", ".workbuddy-ai",
+];
 const MEMORY_LAYOUT = [
   ["偏好", "02-Memory/Preferences/自动沉淀.md"],
   ["事实", "02-Memory/Long-Term/自动沉淀.md"],
@@ -120,10 +124,53 @@ class VaultStore {
       if (!note) continue;
       for (const line of note.content.split(/\r?\n/)) {
         const entry = ML.parseVaultMemoryLine(line, type);
-        if (entry && entry.id && entry.content) this.memory.add({ ...entry, source: entry.source || "vault" });
+        if (entry && entry.id && entry.content) {
+          // Hydration is a read: honour the file's own status instead of the write-side conflict gate.
+          entry.status = entry.status || "draft";
+          this.memory.add({ ...entry, source: entry.source || "vault" });
+        }
       }
     }
     return this.memory;
+  }
+  // Append one conclusion to its by-type memory note, mirroring the vault's one-line format.
+  // Only ever appends: a confirmed (stable/verified) note gets a "## 待合并更新" block instead of edits.
+  appendMemory(input = {}) {
+    if (!this.writeEnabled) return { ok: false, reason: "read_only" };
+    const content = ML.normalizeMemoryText(input.content);
+    if (!content) return { ok: false, reason: "empty" };
+    if (ML.looksLikeSecret(content)) return { ok: false, reason: "secret_rejected" };
+    const layer = ML.inferMemoryLayer(content, input.layer);
+    const type = layer === "preference" ? "偏好"
+      : layer === "session" ? "经验"
+      : layer === "project" ? "目标"
+      : (input.type || "事实");
+    const target = MEMORY_LAYOUT.find(([t]) => t === type) || MEMORY_LAYOUT[1];
+    const rel = target[1];
+    const full = safeJoin(this.root, rel);
+    if (!full) return { ok: false, reason: "bad_path" };
+    const today = new Date().toISOString().slice(0, 10);
+    const entry = {
+      id: input.id || `mf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      content,
+      created: input.created || today,
+      strength: input.strength || "70%",
+      confidence: input.confidence != null ? String(input.confidence) : "80%",
+      importance: input.importance != null ? String(input.importance) : "3/5",
+      source: input.source || "ku-agent",
+      tags: Array.isArray(input.tags) ? input.tags : [],
+    };
+    let text = "";
+    try { text = fs.readFileSync(full, "utf8"); } catch (_) { text = ""; }
+    const line = ML.renderVaultMemoryLine(entry);
+    const confirmed = /^status:\s*(stable|verified)\s*$/mi.test(text) || /^verified:/mi.test(text);
+    const sep = !text ? "" : (text.endsWith("\n") ? "\n" : "\n\n");
+    const chunk = confirmed ? `${sep}## 待合并更新\n\n${line}\n` : `${sep}${line}\n`;
+    fs.writeFileSync(full, text + chunk, "utf8");
+    const note = this.notes.get(rel);
+    if (note) note.content = fs.readFileSync(full, "utf8");
+    this.hydrateMemory();
+    return { ok: true, id: entry.id, path: rel, appended: line };
   }
   async search(query, opts = {}) {
     if (!this.retriever) await this.sync();
@@ -158,7 +205,7 @@ class VaultStore {
   }
   status() {
     return {
-      service: "ku-agent-core", version: "1.2.0", vault: path.basename(this.root),
+      service: "ku-agent-core", version: "1.3.2", vault: path.basename(this.root),
       notes: this.notes.size, chunks: this.chunks.length,
       memories: this.memory.all().length, conflicts: this.memory.detectConflicts().length,
       mode: this.retriever ? "hybrid-local" : "unindexed", writeEnabled: this.writeEnabled,

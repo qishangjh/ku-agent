@@ -130,3 +130,39 @@ test("CLI: status and search subcommands work end-to-end", () => {
     assert.equal(JSON.parse(okfJsonl[0]).okf_version, "0.3");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("VaultStore: hydration keeps file status and parses % / n-of-N metadata", async () => {
+  const dir = makeTempVault();
+  try {
+    const store = new VaultStore({ root: dir });
+    await store.sync();
+    const all = store.memory.all();
+    assert.equal(all.length, 1);
+    assert.equal(all[0].status, "draft", "hydration must not flag existing entries as review_required");
+    assert.equal(all[0].confidence, 0.8, "missing confidence falls back to default");
+    assert.equal(all[0].importance, 0.6);
+    assert.equal(store.memory.detectConflicts().length, 0, "identical note line is not a conflict");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("VaultStore: appendMemory writes one line in vault format and is read-only by default", async () => {
+  const dir = makeTempVault();
+  try {
+    const ro = new VaultStore({ root: dir });
+    await ro.sync();
+    assert.equal(ro.appendMemory({ content: "只读模式不应写入" }).ok, false);
+
+    const store = new VaultStore({ root: dir, writeEnabled: true });
+    await store.sync();
+    const res = store.appendMemory({ content: "用户偏好用 Obsidian 存长期记忆。", layer: "preference", tags: ["记忆/偏好"] });
+    assert.equal(res.ok, true);
+    assert.equal(res.path, "02-Memory/Preferences/自动沉淀.md");
+    const text = fs.readFileSync(path.join(dir, "02-Memory", "Preferences", "自动沉淀.md"), "utf8");
+    const lines = text.split(/\r?\n/).filter((l) => l.startsWith("- "));
+    assert.equal(lines.length, 2, "append keeps the existing line and adds exactly one");
+    assert.ok(lines[1].includes("<!-- id=mf_") && lines[1].includes("created=") && lines[1].includes("source="));
+    assert.ok(!lines[1].includes("status="), "machine-written lines carry no status field");
+    await store.sync();
+    assert.equal(store.memory.all().length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

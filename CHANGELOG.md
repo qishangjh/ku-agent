@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.2 — 记忆水合与写入修复（2026-12-30）
+
+- 修复：分层记忆水合（`VaultStore.hydrateMemory` / `hydrateMemoryLayers`）误走写入侧冲突门，导致库内全部记忆被标成 `review_required`；水合现尊重笔记原 `status`。
+- 修复：`LayeredMemoryStore.add()` 把 `detectConflicts()` 的空数组当冲突（真值判断），新增 `status` 判定改写为 `.length`；冲突项改为展开入列表。
+- 修复：行尾注释的 `confidence=95%` / `importance=4/5` 被 `Number()` 读成 `NaN` 并变 `null`；新增 `parseConfidence` / `parseImportance` 规范化。
+- 新增：`VaultStore.appendMemory()` —— 真正把结论写回「一行结论 + 行尾注释」格式（自动按类型落点、机器人字段齐全、可确认文件只加 `## 待合并更新`）；`ku_memory_add`（MCP）与 `POST /memory`（Gateway）改用此实现，写入前校验密钥并受只读模式拦截。
+- 索引排除补全：`00-System/Logs`、`00-System/插件备份`、`backups`、`04-Projects`、`deliverables`、`.workbuddy-ai` 不再进入检索语料。
+- 测试：新增 2 项（水合状态/元数据解析、`appendMemory` 落盘与只读拦截），全量 58/58 通过。
+
 ## 1.3.1 — 兼容性加固（2026-12-27）
 
 - 移动端兼容：`encodeVector` 分块由 32768 降至 8192，避免旧 Android WebView / iOS WKWebView 的调用栈溢出；补 1536/4096 维向量 round-trip 测试。

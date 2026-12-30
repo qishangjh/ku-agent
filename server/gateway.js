@@ -71,7 +71,10 @@ function createGateway(store, opts = {}) {
       if (method === "POST" && pathname === "/memory") {
         if (!store.writeEnabled) return send(res, 403, { error: "read-only gateway (set KU_GATEWAY_WRITE=1)" }, req);
         const body = await readBody(req);
-        const added = store.memory.add({ content: body.content, layer: body.layer, source: body.source || "gateway" });
+        const added = store.appendMemory({
+          content: body.content, layer: body.layer, source: body.source || "gateway",
+          tags: body.tags, confidence: body.confidence, importance: body.importance,
+        });
         return send(res, added.ok ? 201 : 400, added, req);
       }
       if (method === "GET" && pathname === "/okf/export") {

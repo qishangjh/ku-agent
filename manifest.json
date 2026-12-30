@@ -1,7 +1,7 @@
 {
   "id": "ku-agent",
   "name": "KU Agent",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "minAppVersion": "1.7.2",
   "description": "全能笔记助手 KU Agent：离线可用的 BM25+向量混合检索与来源引用、五层长期记忆、智能模型路由与故障降级、卡片式设置面板、OKF v0.3 一键导出与 MCP/REST 外部访问。",
   "author": "qishangjh",

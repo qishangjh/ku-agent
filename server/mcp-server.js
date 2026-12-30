@@ -13,7 +13,7 @@ const TOOLS = [
   { name: "ku_get_note", description: "按 vault 相对路径读取笔记原文", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "ku_memory_search", description: "检索五层长期记忆（working/session/long_term/preference/project）", inputSchema: { type: "object", properties: { query: { type: "string" }, layer: { type: "string" }, limit: { type: "number" } }, required: ["query"] } },
   { name: "ku_memory_conflicts", description: "检测记忆冲突", inputSchema: { type: "object", properties: {} } },
-  { name: "ku_memory_add", description: "写入一条分层记忆（仅在 --write 模式且非密钥内容时可用）", inputSchema: { type: "object", properties: { content: { type: "string" }, layer: { type: "string" }, source: { type: "string" } }, required: ["content"] } },
+  { name: "ku_memory_add", description: "写入一条分层记忆（仅在 --write 模式且非密钥内容时可用）", inputSchema: { type: "object", properties: { content: { type: "string" }, layer: { type: "string" }, source: { type: "string" }, tags: { type: "array", items: { type: "string" } }, confidence: { type: "number" }, importance: { type: "number" } }, required: ["content"] } },
   { name: "ku_okf_export", description: "导出可移植 OKF v0.3 知识包（manifest + knowledge.jsonl）", inputSchema: { type: "object", properties: {} } },
   { name: "ku_model_route", description: "根据任务复杂度与自定义规则选择模型并估算成本", inputSchema: { type: "object", properties: { task: { type: "string" }, activeProfileId: { type: "string" } }, required: ["task"] } },
   { name: "ku_agent_plan", description: "为任务生成带依赖的执行计划（不写数据）", inputSchema: { type: "object", properties: { goal: { type: "string" } }, required: ["goal"] } },
@@ -23,7 +23,7 @@ function textResult(obj) { return { content: [{ type: "text", text: typeof obj =
 function errorResult(msg) { return { content: [{ type: "text", text: String(msg) }], isError: true }; }
 
 function createMcpServer(store, opts = {}) {
-  const info = { name: "ku-agent-memory", version: "1.2.0" };
+  const info = { name: "ku-agent-memory", version: "1.3.2" };
   const protocolVersion = "2024-11-05";
 
   async function callTool(name, args = {}) {
@@ -38,7 +38,10 @@ function createMcpServer(store, opts = {}) {
       case "ku_memory_conflicts": return textResult(store.memory.detectConflicts());
       case "ku_memory_add": {
         if (!store.writeEnabled) return errorResult("read-only server: start with --write to enable memory writes");
-        const res = store.memory.add({ content: args.content, layer: args.layer, source: args.source || "mcp" });
+        const res = store.appendMemory({
+          content: args.content, layer: args.layer, source: args.source || "mcp",
+          tags: args.tags, confidence: args.confidence, importance: args.importance,
+        });
         return res.ok ? textResult(res) : errorResult(`memory rejected: ${res.reason}`);
       }
       case "ku_okf_export": {

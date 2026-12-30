@@ -48,6 +48,34 @@ function looksLikeSecret(text) {
   return SECRET_MEMORY_GUARD_RE.test(String(text ?? ""));
 }
 
+// Vault memory lines store "95%" and "4/5"; accept both those and plain numbers.
+function parseConfidence(value, fallback = 0.8) {
+  if (value == null || value === "") return fallback;
+  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  const s = String(value).trim();
+  if (!s) return fallback;
+  if (s.endsWith("%")) {
+    const n = parseFloat(s.slice(0, -1));
+    return Number.isFinite(n) ? n / 100 : fallback;
+  }
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parseImportance(value, fallback = 0.5) {
+  if (value == null || value === "") return fallback;
+  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  const s = String(value).trim();
+  if (!s) return fallback;
+  const ratio = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(s);
+  if (ratio) {
+    const top = parseFloat(ratio[1]), bottom = parseFloat(ratio[2]);
+    return bottom ? top / bottom : fallback;
+  }
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 const CONFLICT_MARKERS = ["不再", "取消", "已废弃", "作废", "改为", "反过来", "不是", "不用了", "不再使用", "instead of", "no longer", "deprecated", "not anymore"];
 function detectMemoryConflict(a, b) {
   if (!a || !b || a.id === b.id) return null;
@@ -165,8 +193,8 @@ class LayeredMemoryStore {
       id: input.id || this.newId(),
       content,
       layer,
-      confidence: Number(input.confidence ?? opts.confidence ?? 0.8),
-      importance: Number(input.importance ?? opts.importance ?? 0.5),
+      confidence: parseConfidence(input.confidence ?? opts.confidence, 0.8),
+      importance: parseImportance(input.importance ?? opts.importance, 0.5),
       source: String(input.source || opts.source || "conversation"),
       tags: Array.isArray(input.tags) ? input.tags.map(String) : [],
       status: input.status || "draft",
@@ -174,6 +202,14 @@ class LayeredMemoryStore {
       updated: this.clock().toISOString().slice(0, 10),
       supersedes: input.supersedes || null,
     };
+    // Re-hydrating an existing entry (same id) is a read, not a write: keep the file's own status.
+    if (this.entries.has(entry.id)) {
+      const prev = this.entries.get(entry.id);
+      if (prev && prev.status) entry.status = prev.status;
+      this.entries.set(entry.id, entry);
+      this.audit.push({ at: entry.updated, op: "hydrate", id: entry.id });
+      return { ok: true, merged: false, entry, conflict: null };
+    }
     // Dedup / merge: exact normalized key or high similarity in the same layer.
     const key = memoryDedupKey(content);
     for (const existing of this.entries.values()) {
@@ -194,9 +230,9 @@ class LayeredMemoryStore {
       }
     }
     const conflict = this.detectConflicts(entry);
-    if (conflict) {
+    if (conflict.length) {
       entry.status = "review_required";
-      this.conflicts.push(conflict);
+      this.conflicts.push(...conflict);
     }
     this.entries.set(entry.id, entry);
     this.enforceCapacity(layer);
@@ -326,6 +362,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     MEMORY_LAYERS, LAYER_CAPACITY, VAULT_TYPE_TO_LAYER,
     normalizeMemoryText, memoryDedupKey, memorySimilarity, looksLikeSecret,
+    parseConfidence, parseImportance,
     detectMemoryConflict, inferMemoryLayer, extractMemoryCandidates,
     parseVaultMemoryLine, renderVaultMemoryLine, LayeredMemoryStore,
   };
