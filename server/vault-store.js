@@ -205,7 +205,7 @@ class VaultStore {
   }
   status() {
     return {
-      service: "ku-agent-core", version: "1.3.2", vault: path.basename(this.root),
+      service: "ku-agent-core", version: "1.3.3", vault: path.basename(this.root),
       notes: this.notes.size, chunks: this.chunks.length,
       memories: this.memory.all().length, conflicts: this.memory.detectConflicts().length,
       mode: this.retriever ? "hybrid-local" : "unindexed", writeEnabled: this.writeEnabled,
